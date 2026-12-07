@@ -1562,6 +1562,7 @@ def main():
         "hugewave": ("board/rsp/hugewave", None),
         "finalwave": ("board/rsp/finalwave", None),
         "crater": ("griditem/crater/crater", None),
+        "cherry_explosion": ("particle/explosionpowie", None),
         "grave_obstacle": ("image/graves", "Graves_0"),
         "options_menuback": ("ui/spirte/menu/options_menuback", None),
         "options_sliderslot": ("ui/spirte/menu/options_sliderslot", None),

@@ -38,6 +38,7 @@ export const UNITY_ENTITY_SCALE = 0.62;
 
 const CAM_X_CHOOSER = 334;
 const CAM_X_BATTLE = 135;
+const CHERRY_BOMB_ID = 2;
 
 export interface TileSlotState {
   row: number;
@@ -78,6 +79,15 @@ interface PlantInstance {
   animator: UnityAnimator | null;
   container: Container;
   dead: boolean;
+}
+
+interface CherryBlast {
+  x: number;
+  y: number;
+  plant: PlantInstance | null;
+  elapsed: number;
+  detonateAt: number;
+  animator: UnityAnimator | null;
 }
 
 interface ZombieInstance {
@@ -254,7 +264,8 @@ export class BoardEngine {
   private warmthOverlay = new Graphics();
   private warmthOverlayDirty = false;
   private fxOverlayLayer = new Container();
-  private fadingBeams: { gfx: Graphics; life: number; maxLife: number }[] = [];
+  private fadingEffects: { view: Graphics | Sprite; life: number; maxLife: number }[] = [];
+  private cherryBlasts: CherryBlast[] = [];
   private graveSprites = new Map<string, Sprite>();
   private towerRoadCells = new Set<string>();
   private towerLivesLeft = 10;
@@ -411,8 +422,8 @@ export class BoardEngine {
       this.groundLayer,
       this.entityLayer,
       this.projectileLayer,
-      this.fxOverlayLayer,
       this.particleSys.view,
+      this.fxOverlayLayer,
       this.fogLayer,
       this.collectibleLayer,
     );
@@ -1849,13 +1860,22 @@ export class BoardEngine {
       const resultDef = assets.getPlant(action.resultId)!;
       const targetSlotType = this.resolveSlotType(resultDef, ex.slotType);
 
+      if (plantId === CHERRY_BOMB_ID || ex.plantId === CHERRY_BOMB_ID) {
+        const burning = this.cherryBlasts.find((blast) => blast.plant === ex);
+        if (burning) {
+          // Keep the lit fuse and its current animation time when the bomb becomes an ingredient.
+          burning.plant = null;
+        } else {
+          this.startCherryBlast(x, y, null);
+        }
+      }
       this.destroyPlantInstance(ex, slot);
-      await this.placePlant(action.resultId, row, col, true, targetSlotType);
-
-      this.fusions++;
-      saveManager.recordFusion(action.resultId);
       this.particleSys.emitFusionBurst(x, y);
       audio.playSfx(['PlantGrow', 'Chime'], 0.9, 60);
+      await this.placePlant(action.resultId, row, col, true, targetSlotType);
+      if (this.destroyed) return false;
+      this.fusions++;
+      saveManager.recordFusion(action.resultId);
       this.callbacks.onFusionToast(parentADef, parentBDef, resultDef);
       for (const s of this.deckSlots) {
         const nextId = fusionSystem.getFusionResult(action.resultId, s.plantId);
@@ -1981,6 +2001,10 @@ export class BoardEngine {
     }
     this.plants.push(inst);
 
+    if (plantId === CHERRY_BOMB_ID && !instantAction) {
+      this.startCherryBlast(x, y, inst);
+      return inst;
+    }
     const rigData = await assets.loadPlantRig(plantId);
     if (!this.destroyed && !inst.dead && rigData) {
       const rig = new UnityRigInstance(rigData);
@@ -2183,15 +2207,14 @@ export class BoardEngine {
       }
     }
 
-    // Fade laser / solar beams
-    for (let i = this.fadingBeams.length - 1; i >= 0; i--) {
-      const fb = this.fadingBeams[i];
-      fb.life -= rawDt;
-      if (fb.life <= 0) {
-        fb.gfx.destroy();
-        this.fadingBeams.splice(i, 1);
+    for (let i = this.fadingEffects.length - 1; i >= 0; i--) {
+      const effect = this.fadingEffects[i];
+      effect.life -= rawDt;
+      if (effect.life <= 0) {
+        effect.view.destroy();
+        this.fadingEffects.splice(i, 1);
       } else {
-        fb.gfx.alpha = fb.life / fb.maxLife;
+        effect.view.alpha = effect.life / effect.maxLife;
       }
     }
 
@@ -2203,6 +2226,7 @@ export class BoardEngine {
       this.updateWaves(dt);
     }
     this.updatePlants(dt);
+    this.updateCherryBlasts(dt);
     this.updateZombies(dt);
     this.updateBullets(dt);
     this.updateMowers(dt);
@@ -2507,8 +2531,12 @@ export class BoardEngine {
     const g = new Graphics();
     g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width, color, alpha: 0.92 });
     g.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: width * 0.4, color: 0xffffff, alpha: 0.95 });
-    this.fxOverlayLayer.addChild(g);
-    this.fadingBeams.push({ gfx: g, life: 0.28, maxLife: 0.28 });
+    this.addFadingEffect(g, 0.28);
+  }
+
+  private addFadingEffect(view: Graphics | Sprite, duration: number): void {
+    this.fxOverlayLayer.addChild(view);
+    this.fadingEffects.push({ view, life: duration, maxLife: duration });
   }
 
   private updateSnowWarmth(dt: number): void {
@@ -3222,21 +3250,25 @@ export class BoardEngine {
       const spDmg = Math.max(10, Math.round(b.damage * b.splashRatio));
       for (const z of allHostiles) {
         if (z === direct || z.removed || z.dying) continue;
-        if (Math.hypot(z.x - b.x, z.y - b.y) <= b.splashRadius) {
+        if (Math.hypot(z.x - b.x, z.y - 45 - b.y) <= b.splashRadius) {
           this.damageZombie(z, spDmg, { chillDur: b.chillDur });
         }
       }
     }
 
-    const splatColor =
-      b.kind === 'snowpea' || b.kind === 'wintermelon'
-        ? 0x7dd3fc
-        : b.kind === 'firepea' || b.kind === 'cherrypea'
-          ? 0xfb923c
-          : b.kind === 'doompea' || b.kind === 'hypnopea'
-            ? 0xc084fc
-            : 0x86efac;
-    this.particleSys.emitSplat(b.x, b.y, splatColor, 5);
+    if (b.kind === 'cherrypea') {
+      this.particleSys.emitCherryImpact(b.x, b.y, b.splashRadius);
+    } else {
+      const splatColor =
+        b.kind === 'snowpea' || b.kind === 'wintermelon'
+          ? 0x7dd3fc
+          : b.kind === 'firepea'
+            ? 0xfb923c
+            : b.kind === 'doompea' || b.kind === 'hypnopea'
+              ? 0xc084fc
+              : 0x86efac;
+      this.particleSys.emitSplat(b.x, b.y, splatColor, 5);
+    }
     audio.playSfx(['Splat', 'Splat2', 'Splat3'], 0.42, 65);
   }
 
@@ -3310,13 +3342,12 @@ export class BoardEngine {
     if (rem > 0) {
       this.applyLifesteal(rem);
       z.hp -= rem;
-      if (z.hp <= z.maxHp * 0.35 && !z.headDropped) {
+      if (z.hp <= 0) {
+        this.killZombie(z);
+      } else if (z.hp <= z.maxHp * 0.35 && !z.headDropped) {
         z.headDropped = true;
         z.rig?.setPartGroupVisible('head', false);
         this.particleSys.emitArmorDrop(z.x, z.y, 0x84a98c);
-      }
-      if (z.hp <= 0) {
-        this.killZombie(z);
       }
     }
   }
@@ -3679,21 +3710,73 @@ export class BoardEngine {
     }
   }
 
-  private triggerBombPlant(inst: PlantInstance, theme: 'cherry' | 'doom'): void {
-    const r = inst.beh.explodeRadius;
-    const dmg = this.computePlantDamage(inst.beh.explodeDamage, inst.x, inst.y);
-    this.particleSys.emitExplosion(inst.x, inst.y - 26, r, theme);
-    audio.playSfx(theme === 'doom' ? 'DoomShroom' : 'CherryBomb', 0.95, 80);
+  private startCherryBlast(x: number, y: number, plant: PlantInstance | null): void {
+    const blast: CherryBlast = { x, y, plant, elapsed: 0, detonateAt: 1, animator: null };
+    this.cherryBlasts.push(blast);
+    audio.playSfx('Ignite', 0.65, 60);
 
-    for (const z of this.zombies) {
-      if (!z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - inst.x, z.y - inst.y) <= r) {
-        this.damageZombie(z, dmg, {
-          ignoreShield: true,
-          chillDur: inst.beh.chillDur,
-          freezeDur: inst.beh.freezeDur,
-        });
+    const showFuse = (data: LoadedRig | null) => {
+      const clip = data?.data.clips.bomb;
+      if (!data || !clip || this.destroyed || blast.plant?.dead || !this.cherryBlasts.includes(blast)) return;
+      const rig = new UnityRigInstance(data);
+      rig.container.position.set(x, y);
+      rig.container.scale.set(UNITY_ENTITY_SCALE);
+      this.fxOverlayLayer.addChild(rig.container);
+      const animator = new UnityAnimator(rig, 'bomb');
+      animator.playBase('bomb', false, 0, true);
+      animator.seek(blast.elapsed);
+      blast.animator = animator;
+      blast.detonateAt = clip.events.find(([, name]) => name === 'Bomb')?.[0] ?? clip.dur;
+    };
+    const cached = assets.getCachedRig(`plant:${CHERRY_BOMB_ID}`);
+    if (cached) showFuse(cached);
+    else void assets.loadPlantRig(CHERRY_BOMB_ID).then(showFuse);
+  }
+
+  private updateCherryBlasts(dt: number): void {
+    for (let i = this.cherryBlasts.length - 1; i >= 0; i--) {
+      const blast = this.cherryBlasts[i];
+      if (!blast.plant?.dead) {
+        blast.elapsed += dt;
+        if (blast.elapsed < blast.detonateAt) {
+          blast.animator?.seek(blast.elapsed);
+          continue;
+        }
+        this.explodeBombAt(CHERRY_BOMB_ID, blast.x, blast.y, 'cherry');
+        if (blast.plant) this.destroyPlantInstance(blast.plant);
+      }
+      blast.animator?.rig.destroy();
+      this.cherryBlasts.splice(i, 1);
+    }
+  }
+
+  private explodeBombAt(plantId: number, x: number, y: number, theme: 'cherry' | 'doom'): void {
+    const beh = getPlantBehavior(plantId);
+    const cherry = plantId === CHERRY_BOMB_ID;
+    const radius = cherry ? 1.5 * this.cellW : beh.explodeRadius;
+    const yScale = cherry ? this.cellW / this.cellH : 1;
+    const dmg = this.computePlantDamage(beh.explodeDamage, x, y);
+    this.particleSys.emitExplosion(x, y - 26, radius, theme);
+    audio.playSfx(theme === 'doom' ? 'DoomShroom' : 'CherryBomb', 0.95, 80);
+    if (cherry) {
+      const texture = assets.getCachedTexture('assets/ui/cherry_explosion.webp');
+      if (texture) {
+        const stamp = new Sprite(texture);
+        stamp.anchor.set(0.5);
+        stamp.position.set(x, y - 38);
+        stamp.scale.set(radius * 1.2 / texture.width);
+        this.addFadingEffect(stamp, 0.55);
       }
     }
+    for (const z of this.zombies) {
+      if (!z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - x, (z.y - y) * yScale) <= radius) {
+        this.damageZombie(z, dmg, { ignoreShield: true, chillDur: beh.chillDur, freezeDur: beh.freezeDur });
+      }
+    }
+  }
+
+  private triggerBombPlant(inst: PlantInstance, theme: 'cherry' | 'doom'): void {
+    this.explodeBombAt(inst.plantId, inst.x, inst.y, theme);
     if (theme === 'doom') {
       const slot = this.tileGrid[inst.row]?.[inst.col];
       if (slot) slot.craterTimer = 60;
@@ -4221,9 +4304,11 @@ export class BoardEngine {
     for (const s of this.suns) s.rig?.destroy();
     for (const v of this.vases) v.container.destroy({ children: true });
     for (const sp of this.graveSprites.values()) sp.destroy();
-    for (const fb of this.fadingBeams) fb.gfx.destroy();
+    for (const blast of this.cherryBlasts) blast.animator?.rig.destroy();
+    for (const effect of this.fadingEffects) effect.view.destroy();
     this.graveSprites.clear();
-    this.fadingBeams.length = 0;
+    this.cherryBlasts.length = 0;
+    this.fadingEffects.length = 0;
     this.plants.length = 0;
     this.zombies.length = 0;
     this.mowers.length = 0;

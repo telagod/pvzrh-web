@@ -12,17 +12,19 @@ export interface RigVisualState {
   ghostAlpha?: number;
 }
 
-const ARMOR1_RE = /(?:cone|bucket|helmet|hat|crown|armor|cap|visor|pot|pumpkin)/i;
-const ARMOR2_RE = /(?:screendoor|paper|shield|door|ladder|trash|newspaper)/i;
+const ARMOR1_RE = /(?:cone|bucket|helmet(?:_back)?|hat[abr]?|crown|armor|cap|visor|pot|pumpkin)$/i;
+const ARMOR2_RE = /(?:^|_)(?:screendoor|paper|newspaper|shield|door|ladder|trash(?:can)?)$/i;
 const HEAD_RE = /(?:head|jaw|hair|glasses|pupils|eyebrow|tooth|ear|nose|eye)/i;
 const ARM_RE = /(?:outerarm|rightarm|leftarm)/i;
 
 function classifyNodeGroups(nodeName: string): Set<RigPartGroup> {
   const groups = new Set<RigPartGroup>();
-  if (ARMOR1_RE.test(nodeName)) {
+  // Damage variants share the equipment name, e.g. Zombie_paper_paper1_2 or Zombie_ladder_1_damage2.
+  const part = nodeName.replace(/\s*\(\d+\)$/, '').replace(/(?:[ _]*(?:damage)?\d+)+$/i, '');
+  if (ARMOR1_RE.test(part)) {
     groups.add('armor1');
   }
-  if (ARMOR2_RE.test(nodeName)) {
+  if (ARMOR2_RE.test(part) && !/(?:arm|hand)/i.test(part)) {
     groups.add('armor2');
   }
   if (HEAD_RE.test(nodeName)) {
@@ -100,7 +102,7 @@ export class UnityRigInstance {
       const nm = n.name || '';
       const shadowFlag = nm.toLowerCase() === 'shadow';
       this.isShadow[i] = shadowFlag;
-      this.nodeGroups[i] = shadowFlag ? new Set() : classifyNodeGroups(nm);
+      this.nodeGroups[i] = n.parent < 0 || shadowFlag ? new Set() : classifyNodeGroups(nm);
 
       const baseTint = n.tint !== undefined ? n.tint : 0xffffff;
       this.baseTints[i] = baseTint;
@@ -172,12 +174,12 @@ export class UnityRigInstance {
     const ppu = this.rig.data.ppu || 100;
     const spMeta = spIdx >= 0 ? this.rig.data.sprites[spIdx] : undefined;
 
-    if (!spMeta || !this.rig.spriteTextures[spIdx] || alpha <= 0.01) {
+    if (!spMeta || !this.rig.spriteTextures[spIdx]) {
       sprite.visible = false;
-      this.appliedSp[nid] = spIdx;
+      this.appliedSp[nid] = -2;
       return;
     }
-    sprite.visible = true;
+    sprite.visible = alpha > 0.01;
 
     if (this.appliedSp[nid] !== spIdx) {
       this.appliedSp[nid] = spIdx;

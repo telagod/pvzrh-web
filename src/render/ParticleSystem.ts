@@ -62,14 +62,7 @@ export class ParticleSystem {
     }
   }
 
-  emitExplosion(x: number, y: number, radius: number, theme: 'fire' | 'ice' | 'doom' | 'cherry'): void {
-    const palette =
-      theme === 'ice'
-        ? [0xe0f2fe, 0x7dd3fc, 0x38bdf8]
-        : theme === 'doom'
-          ? [0x9333ea, 0x6b21a8, 0xfef08a, 0x1e1b4b]
-          : [0xfef08a, 0xf97316, 0xef4444, 0xfb923c];
-
+  private emitRing(x: number, y: number, size: number, endSize: number, color: number, duration: number): void {
     this.spawn({
       x,
       y,
@@ -77,16 +70,31 @@ export class ParticleSystem {
       vy: 0,
       gravity: 0,
       life: 0,
-      maxLife: 0.42,
-      size: 16,
-      endSize: Math.max(70, radius * 0.85),
-      color: theme === 'ice' ? 0xbae6fd : theme === 'doom' ? 0xc084fc : 0xfbbf24,
+      maxLife: duration,
+      size,
+      endSize,
+      color,
       alpha: 0.85,
       shape: 'ring',
       rot: 0,
       vrot: 0,
     });
+  }
 
+  emitCherryImpact(x: number, y: number, radius: number): void {
+    this.emitRing(x, y, 5, radius, 0xfb7185, 0.24);
+    this.emitSplat(x, y, 0xff526c, 8);
+  }
+
+  emitExplosion(x: number, y: number, radius: number, theme: 'fire' | 'ice' | 'doom' | 'cherry'): void {
+    const palette =
+      theme === 'ice'
+        ? [0xe0f2fe, 0x7dd3fc, 0x38bdf8]
+        : theme === 'doom'
+          ? [0x9333ea, 0x6b21a8, 0xfef08a, 0x1e1b4b]
+          : [0xfef08a, 0xf97316, 0xef4444, 0xfb923c];
+    const ringColor = theme === 'ice' ? 0xbae6fd : theme === 'doom' ? 0xc084fc : 0xfbbf24;
+    this.emitRing(x, y, 16, Math.max(70, radius * 0.85), ringColor, 0.42);
     const count = theme === 'doom' ? 38 : 26;
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;

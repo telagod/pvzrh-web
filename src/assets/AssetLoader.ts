@@ -693,6 +693,7 @@ class AssetLoader {
       'assets/ui/start_plant.webp',
       'assets/ui/hugewave.webp',
       'assets/ui/finalwave.webp',
+      'assets/ui/cherry_explosion.webp',
       'assets/ui/grave.webp',
       'assets/ui/crater.webp',
     ]) {

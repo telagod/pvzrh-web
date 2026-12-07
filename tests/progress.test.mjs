@@ -168,3 +168,158 @@ test('I, Zombie 1-2 grants sun when a sunflower is eaten and grants none for wai
   assert.ok(plant.dead);
   assert.equal(board.getSnapshot().sun, level.data.theSun + 200);
 });
+
+async function cherryBattle(t) {
+  const assets = await loadAssets(t);
+  for (const method of ['loadPlantRig', 'loadZombieRig']) t.mock.method(assets, method, async () => null);
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const board = new BoardEngine({}, { ...getClassicAdventureLevels(2)[0], initialSun: 500 }, {
+    onHudUpdate() {}, onFusionToast() {},
+  });
+  t.after(() => board.destroy());
+  board.phase = 'playing';
+  board.setDeck([0, 2]);
+  return board;
+}
+
+for (const bombFirst of [false, true]) {
+  test(`cherry fusion (${bombFirst ? 'bomb first' : 'pea first'}) explodes once and keeps the shooter`, async (t) => {
+    const board = await cherryBattle(t);
+    const row = 2, col = 3, x = board.colCenterX(col);
+    await board.spawnZombieAt(2, row - 1, board.colCenterX(col + 1));
+    await board.spawnZombieAt(35, row, x + 25);
+    await board.spawnZombieAt(0, row, board.colCenterX(col + 2));
+    const [diagonal, giant, far] = board.zombies;
+    const giantHp = giant.hp;
+    board.setSelectedCard(bombFirst ? 1 : 0);
+    await board.handleTileClick(row, col);
+    board.updateCherryBlasts(0.4);
+    board.setSelectedCard(bombFirst ? 0 : 1);
+    await board.handleTileClick(row, col);
+    assert.equal(board.getSnapshot().sun, 250);
+    assert.equal(board.getSnapshot().fusions, 1);
+    assert.equal(board.tileGrid[row][col].mains[0].plantId, 1001);
+    board.updateCherryBlasts(bombFirst ? 0.59 : 0.99);
+    assert.equal(giant.hp, giantHp);
+    board.updateCherryBlasts(0.02);
+    assert.ok(diagonal.dying);
+    assert.equal(giant.hp, giantHp - 1800);
+    assert.equal(far.hp, far.maxHp);
+    board.updateCherryBlasts(2);
+    assert.equal(giant.hp, giantHp - 1800);
+    assert.deepEqual(board.plants.map((p) => p.plantId), [1001]);
+    board.updatePlants(0.4);
+    assert.equal(board.bullets[0].kind, 'cherrypea');
+    assert.equal(board.bullets[0].damage, 40);
+  });
+}
+
+test('a standalone cherry uses the gameplay clock and consumes only itself', async (t) => {
+  const board = await cherryBattle(t);
+  const x = board.colCenterX(3);
+  await board.spawnZombieAt(0, 2, x);
+  const victim = board.zombies[0];
+  board.setSelectedCard(1);
+  await board.handleTileClick(2, 3);
+  // The renderer can be absent or late. Gameplay must still honor the one-second fuse.
+  board.app = { destroy() {} };
+  board.setPaused(true);
+  board.tick(2);
+  assert.equal(board.plants[0].plantId, 2);
+  assert.equal(victim.dying, false);
+  board.setPaused(false);
+  for (let i = 0; i < 19; i++) board.tick(0.05);
+  assert.equal(victim.dying, false);
+  board.tick(0.05);
+  assert.ok(victim.dying);
+  assert.equal(board.tileGrid[2][3].mains.length, 0);
+});
+
+test('cherry peas hit and splash at body height without repeating the planting explosion', async (t) => {
+  const board = await cherryBattle(t);
+  board.setDeck([1001]);
+  board.setSelectedCard(0);
+  await board.handleTileClick(2, 1);
+  const x = board.colCenterX(4);
+  for (const offset of [0, 70, 100]) await board.spawnZombieAt(0, 2, x + offset);
+  board.spawnBullet({
+    p: board.plants[0], sx: x, sy: board.rowGroundY(2) - 45,
+    vx: 0, vy: 0, row: 2, lobbed: false,
+  });
+  const impact = t.mock.method(board.particleSys, 'emitCherryImpact');
+  board.updateBullets(0.01);
+  assert.deepEqual(board.zombies.map((z) => z.maxHp - z.hp), [40, 20, 0]);
+  assert.equal(impact.mock.callCount(), 1);
+  assert.equal(board.bullets.length, 0);
+});
+
+test('late cherry art cannot recreate an expired fuse', async (t) => {
+  const board = await cherryBattle(t);
+  const { assets } = await vite.ssrLoadModule('/src/assets/AssetLoader.ts');
+  let finishLoad;
+  const pending = new Promise((resolve) => { finishLoad = resolve; });
+  t.mock.method(assets, 'loadPlantRig', () => pending);
+  board.setSelectedCard(1);
+  await board.handleTileClick(2, 3);
+  assert.equal(board.cherryBlasts.length, 1);
+  board.updateCherryBlasts(1.1);
+  const data = JSON.parse(await readFile(new URL('../public/assets/rigs/plants/p_2.json', import.meta.url)));
+  const { Texture } = await import('pixi.js');
+  finishLoad({ data, spriteTextures: data.sprites.map(() => Texture.WHITE), animatedSpNodes: new Set() });
+  await pending;
+  assert.equal(board.cherryBlasts.length, 0);
+  assert.equal(board.fxOverlayLayer.children.length, 0);
+});
+
+test('breaking armor keeps the body and other instances of the same rig visible', async () => {
+  const { UnityRigInstance } = await vite.ssrLoadModule('/src/render/UnityRigInstance.ts');
+  const { UnityAnimator } = await vite.ssrLoadModule('/src/render/UnityAnimator.ts');
+  const { Texture } = await import('pixi.js');
+  const cases = [
+    [2, 'armor1', 'Cone', 'Zombie_body'],
+    [4, 'armor1', 'Bucket', 'Zombie_body'],
+    [5, 'armor2', 'Zombie_paper_paper1', 'Zombie_paper_body'],
+    [8, 'armor2', 'Zombie_screendoor1', 'Zombie_innerarm_screendoor'],
+  ];
+  for (const [id, group, armor, body] of cases) {
+    const data = JSON.parse(await readFile(new URL(`../public/assets/rigs/zombies/z_${id}.json`, import.meta.url)));
+    const loaded = { data, spriteTextures: data.sprites.map(() => Texture.WHITE), animatedSpNodes: new Set() };
+    const stripped = new UnityRigInstance(loaded);
+    const intact = new UnityRigInstance(loaded);
+    const node = (name) => data.nodes.findIndex((n) => n.name === name);
+    try {
+      stripped.setPartGroupVisible(group, false);
+      new UnityAnimator(stripped, 'walk').seek(0.2);
+      assert.ok(stripped.nodeContainers[0].visible, data.nodes[0].name);
+      assert.ok(stripped.nodeContainers[node(body)].visible, body);
+      assert.equal(stripped.nodeContainers[node(armor)].visible, false, armor);
+      stripped.destroy();
+      assert.ok(intact.nodeContainers[node(armor)].visible);
+      assert.equal(intact.nodeSprites[node(body)].texture.destroyed, false);
+    } finally {
+      stripped.destroy();
+      intact.destroy();
+    }
+  }
+});
+
+test('a sprite frame selected at zero alpha is used when the part becomes visible again', async () => {
+  const { UnityRigInstance } = await vite.ssrLoadModule('/src/render/UnityRigInstance.ts');
+  const { Texture } = await import('pixi.js');
+  const data = JSON.parse(await readFile(new URL('../public/assets/rigs/zombies/z_0.json', import.meta.url)));
+  const id = data.nodes.findIndex((n) => n.name === 'Zombie_body');
+  const n = data.nodes[id];
+  const next = n.sp + 1;
+  const frames = data.sprites.map((_, i) => i === next ? Texture.EMPTY : Texture.WHITE);
+  const rig = new UnityRigInstance({ data, spriteTextures: frames, animatedSpNodes: new Set() });
+  try {
+    for (const alpha of [0, 1]) {
+      rig.applyNodeState(id, n.x, n.y, n.rot, n.sx, n.sy, 1, next, alpha, 1);
+      assert.equal(rig.nodeSprites[id].visible, Boolean(alpha));
+    }
+    assert.equal(rig.nodeSprites[id].texture, frames[next]);
+  } finally {
+    rig.destroy();
+  }
+});
