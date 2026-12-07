@@ -11,6 +11,7 @@ import {
 import { TOOL_UNLOCK_RULES } from '../save/plantUnlocks';
 import { saveManager } from '../save/SaveManager';
 import type { BattleToolId, BoardConfig, HudSnapshot, PlantDef } from '../types/game';
+import { getFeedbackUrl } from './feedback';
 import { bindHoverImages, escHtml, formatUnityRichText, getCardFrameUrl } from './levelsCatalog';
 import { MaLiangPad } from './MaLiangPad';
 
@@ -872,7 +873,11 @@ export class BattleHud {
                     <div class="opt-diff-desc" id="pm-diff-desc">${escHtml(diffInfo.summary)}</div>
                   </div>`
             }
-            <button class="btn-wood-big" id="pm-almanac">查看图鉴</button>
+            <div class="pause-links">
+              <button class="btn-wood-big" id="pm-almanac">查看图鉴</button>
+              <a class="btn-wood-big feedback-link" href="${getFeedbackUrl(this.deps.config.title)}"
+                 target="_blank" rel="noopener noreferrer" aria-label="问题反馈（在新标签页打开 GitHub）">问题反馈</a>
+            </div>
             <button class="btn-wood-big" id="pm-restart">重新开始本关</button>
             ${isEndless ? '<button class="btn-wood-big gold" id="pm-settle">结算当前无尽记录</button>' : ''}
             <button class="btn-wood-big" id="pm-levels">返回关卡选择</button>

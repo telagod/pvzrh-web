@@ -12,6 +12,7 @@ import {
 } from '../save/difficulty';
 import { saveManager } from '../save/SaveManager';
 import type { ScreenId } from '../types/game';
+import { getFeedbackUrl } from './feedback';
 import type { LevelTab } from './LevelSelect';
 
 export interface MainMenuDeps {
@@ -299,6 +300,11 @@ export class MainMenu {
         </button>
 
         <!-- Bottom-Right Stone Pills -->
+        <a class="mm-small-stone feedback-link" href="${getFeedbackUrl('主菜单')}"
+           target="_blank" rel="noopener noreferrer" aria-label="问题反馈（在新标签页打开 GitHub）">
+          <img src="assets/ui/buttonsmall.webp" alt="" />
+          <span>问题反馈</span>
+        </a>
         <button class="mm-small-stone difficulty" id="mm-btn-diff" data-diff="${clampDifficulty(prof.difficulty)}" title="当前：${formatDifficultyFull(prof.difficulty)} — 点击切换难度 (1-5)">
           <img src="assets/ui/buttonsmall.webp" alt="" />
           <span>${formatDifficultyBadge(prof.difficulty)}</span>
