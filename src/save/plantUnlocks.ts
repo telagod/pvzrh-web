@@ -203,6 +203,10 @@ export function isNormalCard(id: number): boolean {
   return NORMAL_SET.has(id);
 }
 
+export function canUseSubCard(id: number): boolean {
+  return isNormalCard(id) && id !== 11;
+}
+
 export function isColorfulCard(id: number): boolean {
   return COLORFUL_SET.has(id);
 }

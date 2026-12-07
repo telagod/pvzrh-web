@@ -4,6 +4,7 @@ import type {
   AbyssRunState,
   BattleToolId,
   BoardConfig,
+  DeckSlot,
   GardenSaveState,
   SaveProfile,
   SaveStore,
@@ -11,6 +12,7 @@ import type {
   UnlockedToolsState,
 } from '../types/game';
 import { clampDifficulty, DEFAULT_DIFFICULTY } from './difficulty';
+import { exportProfile, readProfileBackup, restoreDeckSlots } from './profileBackup';
 import {
   evaluatePlantUnlocked,
   REWARD_TRACKED_PLANT_IDS,
@@ -20,6 +22,7 @@ import {
 } from './plantUnlocks';
 
 const STORAGE_KEY = 'pvz_web_save_v1';
+const STORAGE_VERSION = 4;
 
 /** Base starter plant IDs unlocked from day 1 (PeaShooter + SunFlower). */
 export const STARTER_PLANT_IDS: number[] = [0, 1];
@@ -116,12 +119,11 @@ class SaveManager {
         const parsed = JSON.parse(raw) as Partial<SaveStore>;
         if (parsed && parsed.profiles && typeof parsed.activeName === 'string') {
           const isLegacyV1 = !parsed.version || parsed.version < 2;
-          const needsV3Upgrade = !parsed.version || parsed.version < 3;
-          if (needsV3Upgrade) this.migratedOnBoot = true;
-          const active = parsed.profiles[parsed.activeName]
+          if (!parsed.version || parsed.version < STORAGE_VERSION) this.migratedOnBoot = true;
+          const active = Object.hasOwn(parsed.profiles, parsed.activeName)
             ? parsed.activeName
             : Object.keys(parsed.profiles)[0] || '戴夫的邻居';
-          const normalized: Record<string, SaveProfile> = {};
+          const normalized: Record<string, SaveProfile> = Object.create(null);
           for (const [k, v] of Object.entries(parsed.profiles)) {
             const def = makeDefaultProfile(v?.name || k);
             const disc = Array.isArray(v?.discoveredFusions) ? v.discoveredFusions : [];
@@ -156,10 +158,7 @@ class SaveManager {
             const abyss: AbyssRunState = {
               ...defAbyss,
               ...(rawAbyss ?? {}),
-              warehouse:
-                Array.isArray(rawAbyss?.warehouse) && rawAbyss.warehouse.length > 0
-                  ? rawAbyss.warehouse
-                  : defAbyss.warehouse,
+              warehouse: Array.isArray(rawAbyss?.warehouse) ? rawAbyss.warehouse : defAbyss.warehouse,
               zombieBuffs: Array.isArray(rawAbyss?.zombieBuffs) ? rawAbyss.zombieBuffs : [],
             };
             normalized[k] = {
@@ -176,7 +175,7 @@ class SaveManager {
                 v?.bestSurvivalRounds && typeof v.bestSurvivalRounds === 'object'
                   ? v.bestSurvivalRounds
                   : {},
-              lastDeck: Array.isArray(v?.lastDeck) ? v.lastDeck : [],
+              lastDeck: Array.isArray(v?.lastDeck) ? restoreDeckSlots(v.lastDeck) : [],
               difficulty: clampDifficulty(v?.difficulty),
               coins: typeof v?.coins === 'number' && Number.isFinite(v.coins) ? Math.max(0, v.coins) : def.coins,
               garden,
@@ -187,21 +186,22 @@ class SaveManager {
           if (!normalized[active]) {
             normalized[active] = makeDefaultProfile(active);
           }
-          return { version: 3, activeName: active, profiles: normalized };
+          return { version: STORAGE_VERSION, activeName: active, profiles: normalized };
         }
       }
     } catch {
       // Corrupted localStorage -> reset cleanly
     }
     const def = makeDefaultProfile('戴夫的邻居');
-    return { version: 3, activeName: def.name, profiles: { [def.name]: def } };
+    return { version: STORAGE_VERSION, activeName: def.name, profiles: { [def.name]: def } };
   }
 
-  private _save(): void {
+  private _save(store = this.store): boolean {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.store));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      return true;
     } catch {
-      // Ignore quota errors
+      return false;
     }
   }
 
@@ -223,8 +223,8 @@ class SaveManager {
     if (!clean) {
       return;
     }
-    if (!this.store.profiles[clean]) {
-      this.store.profiles[clean] = makeDefaultProfile(clean);
+    if (!Object.hasOwn(this.store.profiles, clean)) {
+      this.store.profiles = { ...this.store.profiles, [clean]: makeDefaultProfile(clean) };
     }
     this.store.activeName = clean;
     this._save();
@@ -233,7 +233,7 @@ class SaveManager {
 
   deleteProfile(name: string): void {
     const keys = Object.keys(this.store.profiles);
-    if (keys.length <= 1 || !this.store.profiles[name]) {
+    if (keys.length <= 1 || !Object.hasOwn(this.store.profiles, name)) {
       return;
     }
     delete this.store.profiles[name];
@@ -338,8 +338,8 @@ class SaveManager {
     }
   }
 
-  setLastDeck(deck: number[]): void {
-    this.current.lastDeck = deck.slice(0, 12);
+  setLastDeck(deck: (number | DeckSlot)[]): void {
+    this.current.lastDeck = restoreDeckSlots(deck);
     this._save();
   }
 
@@ -389,6 +389,7 @@ class SaveManager {
     prof.advLevel = 1;
     prof.unlockAll = false;
     prof.unlockedPlants = [...STARTER_PLANT_IDS];
+    prof.discoveredFusions = [];
     prof.starMainCleared = [];
     prof.starSubCleared = [];
     prof.clearedChallenges = [];
@@ -405,6 +406,9 @@ class SaveManager {
   }
 
   isPlantUnlocked(plantId: number, board?: BoardConfig): boolean {
+    if (board?.mode === 'abyss') {
+      return board.presetCards?.includes(plantId) ?? false;
+    }
     if (board?.mode === 'sandbox') {
       return true;
     }
@@ -483,120 +487,27 @@ class SaveManager {
    */
   importProfileJson(text: string): { ok: boolean; message: string } {
     try {
-      const raw = JSON.parse(text) as Record<string, unknown>;
-      if (!raw || typeof raw !== 'object') {
-        return { ok: false, message: '存档文件不是有效的 JSON 对象。' };
+      const patch = readProfileBackup(JSON.parse(text));
+      const name = patch.name ?? this.current.name;
+      const existing = Object.hasOwn(this.store.profiles, name) ? this.store.profiles[name] : undefined;
+      const profile = { ...(existing ?? makeDefaultProfile(name)), ...patch };
+      if (patch.unlockedPlants) {
+        profile.unlockedPlants = Array.from(new Set([...STARTER_PLANT_IDS, ...patch.unlockedPlants]));
       }
-      const rawName = String(raw.userName ?? raw.name ?? this.current.name).trim() || '导入存档';
-      const prof = makeDefaultProfile(rawName);
-
-      const adv = Number(raw.advLevel ?? raw.adventureLevel ?? raw.currentAdvLevel ?? prof.advLevel);
-      if (Number.isFinite(adv) && adv >= 1) {
-        prof.advLevel = Math.min(45, Math.floor(adv));
+      const next = { ...this.store, activeName: name, profiles: { ...this.store.profiles, [name]: profile } };
+      if (!this._save(next)) {
+        return { ok: false, message: '无法写入浏览器存储，请检查可用空间后重试。' };
       }
-      if (typeof raw.unlockAll === 'boolean') {
-        prof.unlockAll = raw.unlockAll;
-      }
-      if (Array.isArray(raw.unlockedPlants)) {
-        const ids = raw.unlockedPlants.map((x) => Number(x)).filter((x) => Number.isFinite(x));
-        prof.unlockedPlants = Array.from(new Set([...STARTER_PLANT_IDS, ...ids]));
-      }
-      if (Array.isArray(raw.discoveredFusions)) {
-        prof.discoveredFusions = raw.discoveredFusions.map((x) => Number(x)).filter((x) => Number.isFinite(x));
-      }
-      if (Array.isArray(raw.clearedExplore)) {
-        prof.clearedExplore = raw.clearedExplore.map((x) => Number(x)).filter((x) => Number.isFinite(x));
-      } else if (Array.isArray(raw.clearedLevels)) {
-        prof.clearedExplore = raw.clearedLevels.map((x) => Number(x)).filter((x) => Number.isFinite(x));
-      }
-      if (raw.bestSurvivalFlags && typeof raw.bestSurvivalFlags === 'object') {
-        const out: Record<number, number> = {};
-        for (const [k, v] of Object.entries(raw.bestSurvivalFlags as Record<string, unknown>)) {
-          if (Number.isFinite(Number(v))) {
-            out[Number(k)] = Number(v);
-          }
-        }
-        prof.bestSurvivalFlags = out;
-      }
-      if (Array.isArray(raw.starMainCleared)) {
-        prof.starMainCleared = raw.starMainCleared.map(String);
-      }
-      if (Array.isArray(raw.starSubCleared)) {
-        prof.starSubCleared = raw.starSubCleared.map(String);
-      }
-      if (Array.isArray(raw.clearedChallenges)) {
-        prof.clearedChallenges = raw.clearedChallenges.map(String);
-      }
-      if (Array.isArray(raw.clearedIz)) {
-        prof.clearedIz = raw.clearedIz.map(String);
-      }
-      if (raw.bestSurvivalRounds && typeof raw.bestSurvivalRounds === 'object') {
-        const outR: Record<string, number> = {};
-        for (const [k, v] of Object.entries(raw.bestSurvivalRounds as Record<string, unknown>)) {
-          if (Number.isFinite(Number(v))) {
-            outR[k] = Number(v);
-          }
-        }
-        prof.bestSurvivalRounds = outR;
-      }
-      if (Array.isArray(raw.lastDeck)) {
-        prof.lastDeck = raw.lastDeck.map((x) => Number(x)).filter((x) => Number.isFinite(x));
-      }
-      const diff = Number(raw.difficulty ?? raw.theDifficulty);
-      if (Number.isFinite(diff)) {
-        prof.difficulty = clampDifficulty(diff);
-      }
-      const mv = Number(raw.musicVolume);
-      if (Number.isFinite(mv)) {
-        prof.musicVolume = Math.max(0, Math.min(1, mv));
-      }
-      const sv = Number(raw.soundVolume);
-      if (Number.isFinite(sv)) {
-        prof.soundVolume = Math.max(0, Math.min(1, sv));
-      }
-      if (typeof raw.muted === 'boolean') {
-        prof.muted = raw.muted;
-      }
-      if (typeof raw.autoCollect === 'boolean') {
-        prof.autoCollect = raw.autoCollect;
-      }
-
-      this.store.profiles[prof.name] = prof;
-      this.store.activeName = prof.name;
-      this._save();
+      this.store = next;
       this._syncAudio();
-      return { ok: true, message: `已成功导入存档「${prof.name}」（冒险第 ${prof.advLevel} 关）。` };
+      return { ok: true, message: `已成功导入存档「${name}」（冒险第 ${profile.advLevel} 关）。` };
     } catch (err) {
-      return { ok: false, message: `解析 JSON 失败: ${(err as Error).message}` };
+      return { ok: false, message: `导入失败：${(err as Error).message}` };
     }
   }
 
-  /** Exports active profile in PC-compatible `playerData.json` format. */
   exportProfileJson(): string {
-    const p = this.current;
-    const payload = {
-      format: 'pvzrh-web-4.1',
-      userName: p.name,
-      advLevel: p.advLevel,
-      starMainCleared: p.starMainCleared,
-      starSubCleared: p.starSubCleared,
-      clearedChallenges: p.clearedChallenges,
-      clearedIz: p.clearedIz,
-      unlockAll: p.unlockAll,
-      unlockedPlants: p.unlockedPlants,
-      discoveredFusions: p.discoveredFusions,
-      clearedExplore: p.clearedExplore,
-      bestSurvivalFlags: p.bestSurvivalFlags,
-      bestSurvivalRounds: p.bestSurvivalRounds,
-      lastDeck: p.lastDeck,
-      difficulty: p.difficulty,
-      musicVolume: p.musicVolume,
-      soundVolume: p.soundVolume,
-      muted: p.muted,
-      autoCollect: p.autoCollect,
-      exportedAt: new Date().toISOString(),
-    };
-    return JSON.stringify(payload, null, 2);
+    return exportProfile(this.current);
   }
 }
 

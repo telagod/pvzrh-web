@@ -2,6 +2,7 @@ import { assets } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { fusionSystem } from '../engine/FusionSystem';
 import {
+  canUseSubCard,
   COLORFUL_CARD_IDS,
   getPlantUnlockHint,
   isColorfulCard,
@@ -59,7 +60,9 @@ export class SeedChooser {
     this.host = host;
     this.deps = deps;
     this.selected = deps.initialDeck.slice(0, MAX_SLOTS).map((s) => ({ ...s }));
-    this.tab = deps.config.restrictToPresetCards && deps.config.presetCards?.length ? 'preset' : 'normal';
+    const { config } = deps;
+    this.tab = config.mode === 'abyss' || (config.restrictToPresetCards && config.presetCards?.length)
+      ? 'preset' : 'normal';
   }
 
   mount(): void {
@@ -70,15 +73,16 @@ export class SeedChooser {
     const { config, roundLabel, currentSun } = this.deps;
     const allPlayable = getPlayablePlants();
     const isFreePool = config.mode === 'sandbox' || saveManager.current.unlockAll;
-    const hasPreset = Boolean(config.presetCards && config.presetCards.length > 0);
+    const isStrictAbyss = config.mode === 'abyss';
+    const hasPreset = isStrictAbyss || Boolean(config.presetCards?.length);
     const hasTips = Boolean(formatUnityRichText(config.tips));
     const unlockedNormalCnt = NORMAL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
     const unlockedColorfulCnt = COLORFUL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
     const discoveredCnt = allPlayable.filter(
       (p) => !isNormalCard(p.id) && !isColorfulCard(p.id) && saveManager.isPlantUnlocked(p.id, config),
     ).length;
-    const hasLastDeck = saveManager.current.lastDeck.some(
-      (id) => Boolean(assets.getPlant(id)) && saveManager.isPlantUnlocked(id, config),
+    const lastDeck = saveManager.current.lastDeck.filter(
+      ({ plantId }) => allPlayable.some((plant) => plant.id === plantId) && saveManager.isPlantUnlocked(plantId, config),
     );
     const formattedTips = formatUnityRichText(config.tips);
     const shortTip = formattedTips.split('\n').filter(Boolean).pop() ?? '';
@@ -93,7 +97,6 @@ export class SeedChooser {
             ? `经典旅行第 ${config.travelMeta.round} 轮 · `
             : '';
 
-    const isStrictAbyss = config.mode === 'abyss' && !saveManager.current.unlockAll;
     const presetTabLabel =
       config.mode === 'abyss'
         ? '秘境仓库'
@@ -161,7 +164,7 @@ export class SeedChooser {
                 }
                 <input id="sc-search" type="search" value="${escHtml(this.query)}" placeholder="搜索植物..." />
                 <button class="sc-mini-tab" id="sc-recommend">推荐</button>
-                ${hasLastDeck ? `<button class="sc-mini-tab" id="sc-lastdeck">重选上次</button>` : ''}
+                ${lastDeck.length ? `<button class="sc-mini-tab" id="sc-lastdeck">重选上次</button>` : ''}
                 <button class="sc-mini-tab ${this.overlayMode === 'zombies' ? 'active' : ''}" id="sc-zombies-btn">出怪</button>
                 ${
                   hasTips
@@ -249,15 +252,10 @@ export class SeedChooser {
       this.render();
     });
     this.host.querySelector('#sc-lastdeck')?.addEventListener('click', () => {
-      const prev = saveManager.current.lastDeck.filter(
-        (id) => Boolean(assets.getPlant(id)) && saveManager.isPlantUnlocked(id, this.deps.config),
-      );
-      if (prev.length > 0) {
-        this.selected = prev.slice(0, MAX_SLOTS).map((plantId) => ({ plantId }));
-        audio.playSfx('SelectCard', 0.75, 40);
-        this.deps.onDeckChange(this.selected);
-        this.render();
-      }
+      this.selected = lastDeck.map((slot) => ({ ...slot }));
+      audio.playSfx('SelectCard', 0.75, 40);
+      this.deps.onDeckChange(this.selected);
+      this.render();
     });
     this.host.querySelector('#sc-zombies-btn')?.addEventListener('click', () => {
       this.overlayMode = this.overlayMode === 'zombies' ? 'none' : 'zombies';
@@ -281,7 +279,7 @@ export class SeedChooser {
     this.host.querySelector('#sc-start')?.addEventListener('click', () => {
       if (this.selected.length === 0 || this.starting) return;
       this.starting = true;
-      saveManager.setLastDeck(this.selected.map((s) => s.plantId));
+      saveManager.setLastDeck(this.selected);
       audio.playSfx('GraveButton', 0.9, 60);
       Promise.resolve(this.deps.onStartBattle()).finally(() => {
         this.starting = false;
@@ -383,7 +381,7 @@ export class SeedChooser {
           <button
             class="pvz-packet in-pool ${picked ? 'picked' : ''} ${subPicked ? 'sub-picked' : ''} ${unlocked ? '' : 'locked'} ${canFuseWithDeck && !picked ? 'synergy-ready' : ''}"
             data-pool-pid="${p.id}"
-            title="${escHtml(p.name)} (${p.cost})${subPicked ? ' [已带主+副卡]' : mainPicked && isNormalCard(p.id) && p.id !== 11 ? ' [再点一次添加2倍消耗副卡]' : ''}${unlocked ? '' : ` · 未解锁：${escHtml(lockHint)}`}"
+            title="${escHtml(p.name)} (${p.cost})${subPicked ? ' [已带主+副卡]' : mainPicked && canUseSubCard(p.id) ? ' [再点一次添加2倍消耗副卡]' : ''}${unlocked ? '' : ` · 未解锁：${escHtml(lockHint)}`}"
           >
             <img class="pkt-frame" src="${frame}" alt="" />
             <img class="pkt-portrait" src="assets/portraits/plants/${p.portrait}" loading="lazy" alt="${escHtml(p.name)}" />
@@ -416,7 +414,7 @@ export class SeedChooser {
             audio.playSfx('Buzzer', 0.6, 150);
             return;
           }
-        } else if (!hasSub && isNormalCard(pid) && pid !== 11 && this.selected.length < MAX_SLOTS) {
+        } else if (!hasSub && canUseSubCard(pid) && this.selected.length < MAX_SLOTS) {
           this.selected.push({ plantId: pid, isSubCard: true });
           hintOverride = `✨ 已添加「${p?.name ?? ''}」副卡（消耗 ${(p?.cost ?? 0) * 2} 阳光，独立冷却）`;
         } else {
@@ -467,7 +465,7 @@ export class SeedChooser {
     const hintEl = this.host.querySelector('#sc-synergy-hint');
     if (hintEl) {
       const subTip =
-        isNormalCard(pid) && pid !== 11 && this.selected.some((s) => s.plantId === pid && !s.isSubCard) && !this.selected.some((s) => s.plantId === pid && s.isSubCard)
+        canUseSubCard(pid) && this.selected.some((s) => s.plantId === pid && !s.isSubCard) && !this.selected.some((s) => s.plantId === pid && s.isSubCard)
           ? ' · 再点可添副卡(2x耗阳)'
           : '';
       hintEl.textContent = combos.length
@@ -483,7 +481,7 @@ export class SeedChooser {
     const presetList = this.deps.config.presetCards ?? [];
     const presetSet = new Set(presetList);
 
-    if (this.tab === 'preset' && presetSet.size > 0) {
+    if (this.tab === 'preset') {
       const orderMap = new Map<number, number>();
       presetList.forEach((id, idx) => {
         if (!orderMap.has(id)) orderMap.set(id, idx);

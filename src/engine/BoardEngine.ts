@@ -1021,7 +1021,7 @@ export class BoardEngine {
       void this.spawnZombieAt(vase.zombieId, vase.row, x);
     }
     if (vase.sunBonus && vase.sunBonus > 0) {
-      void this.spawnSun(x, y - 28, y + 6, vase.sunBonus, true);
+      void this.spawnSun(x, y - 28, y + 6, vase.sunBonus);
     }
 
     if (!isChain && this.config.vasebreakerConfig?.chainReaction) {
@@ -1052,7 +1052,10 @@ export class BoardEngine {
   }
 
   setDeckSlots(slots: DeckSlot[]): void {
-    this.deckSlots = slots.map((s) => ({ ...s }));
+    const allowed = this.config.mode === 'abyss'
+      ? slots.filter(({ plantId }) => saveManager.isPlantUnlocked(plantId, this.config))
+      : slots;
+    this.deckSlots = allowed.map((s) => ({ ...s }));
     this.cardCooldowns = this.deckSlots.map(() => 0);
     for (const s of this.deckSlots) {
       void assets.loadPlantRig(s.plantId);
@@ -1563,7 +1566,7 @@ export class BoardEngine {
           pl.armed = true;
         }
         if (pl.beh.kind === 'producer' || pl.beh.kind === 'shooter_producer') {
-          void this.spawnSun(pl.x, pl.y - 26, pl.y + 8, pl.beh.sunAmount, true);
+          void this.spawnSun(pl.x, pl.y - 26, pl.y + 8, pl.beh.sunAmount);
         }
       }
       this.fertilizerCharges -= 1;
@@ -1995,7 +1998,7 @@ export class BoardEngine {
         if (fn === 'AnimShoot') {
           this.firePlantProjectile(inst);
         } else if (fn === 'AnimGive') {
-          this.spawnSun(inst.x + (Math.random() - 0.5) * 18, inst.y - 24, inst.y + 6, inst.beh.sunAmount, true);
+          void this.spawnSun(inst.x + (Math.random() - 0.5) * 18, inst.y - 24, inst.y + 6, inst.beh.sunAmount);
         }
       };
     }
@@ -2050,29 +2053,30 @@ export class BoardEngine {
     }
     const gIdx = this.plants.indexOf(inst);
     if (gIdx >= 0) this.plants.splice(gIdx, 1);
+    inst.rig?.destroy();
+    inst.container.destroy({ children: true });
+  }
+
+  private removePlantKilledByZombie(inst: PlantInstance): void {
+    if (inst.dead) return;
+    this.destroyPlantInstance(inst);
     if (this.config.mode === 'iz' && this.phase === 'playing' && this.config.izConfig) {
       const dropVal = this.config.izConfig.dropSunPerPlant;
-      const isSunPlant =
-        inst.beh.kind === 'producer' ||
-        inst.beh.kind === 'shooter_producer' ||
-        inst.def.name.includes('向日葵') ||
-        inst.def.name.includes('阳光');
       if (dropVal > 0) {
         if (dropVal >= 25) {
-          void this.spawnSun(inst.x, inst.y - 24, inst.y + 8, dropVal, true);
+          void this.spawnSun(inst.x, inst.y - 24, inst.y + 8, dropVal, 'izReward');
         } else {
           for (let k = 0; k < dropVal; k++) {
-            void this.spawnSun(inst.x + (k - 1) * 14, inst.y - 24, inst.y + 8, 50, true);
+            void this.spawnSun(inst.x + (k - 1) * 14, inst.y - 24, inst.y + 8, 50, 'izReward');
           }
         }
-      } else if (isSunPlant) {
+      } else if (inst.plantId === 1 || inst.plantId === 1033) {
+        // Standard I, Zombie rewards come from Sunflower and Twin Sunflower.
         for (let k = 0; k < 4; k++) {
-          void this.spawnSun(inst.x + (k - 1.5) * 12, inst.y - 26, inst.y + 8, 50, true);
+          void this.spawnSun(inst.x + (k - 1.5) * 12, inst.y - 26, inst.y + 8, 50, 'izReward');
         }
       }
     }
-    inst.rig?.destroy();
-    inst.container.destroy({ children: true });
   }
 
   private tick(rawDt: number): void {
@@ -2175,7 +2179,7 @@ export class BoardEngine {
         this.skySunTimer = 8.5 + Math.random() * 4.0;
         const sx = BOARD_X + 45 + Math.random() * (this.cellW * (this.cols - 1));
         const ty = 175 + Math.random() * 340;
-        void this.spawnSun(sx, -25, ty, 25, false);
+        void this.spawnSun(sx, -25, ty, 25, 'sky');
       }
     }
 
@@ -2591,7 +2595,7 @@ export class BoardEngine {
       }
 
       // Producer logic
-      if (p.beh.kind === 'producer' || p.beh.kind === 'shooter_producer') {
+      if (this.config.mode !== 'iz' && (p.beh.kind === 'producer' || p.beh.kind === 'shooter_producer')) {
         p.prodTimer -= plantDt;
         if (p.prodTimer <= 0) {
           p.prodTimer = p.beh.produceInterval;
@@ -2599,7 +2603,7 @@ export class BoardEngine {
           if (usedAnim && p.animator) {
             p.animator.playOverlay('produce', 1);
           } else {
-            this.spawnSun(p.x + (Math.random() - 0.5) * 18, p.y - 34, p.y + 8, p.beh.sunAmount, true);
+            void this.spawnSun(p.x + (Math.random() - 0.5) * 18, p.y - 34, p.y + 8, p.beh.sunAmount);
           }
         }
       }
@@ -2609,7 +2613,7 @@ export class BoardEngine {
         p.armTimer -= plantDt;
         if (p.armTimer <= 0) {
           this.clearGraveAt(p.row, p.col);
-          void this.spawnSun(p.x, p.y - 24, p.y + 8, 50, true);
+          void this.spawnSun(p.x, p.y - 24, p.y + 8, 50);
           this.particleSys.emitSunSparkle(p.x, p.y - 24);
           audio.playSfx('Chime', 0.8, 120);
           this.destroyPlantInstance(p);
@@ -2683,7 +2687,7 @@ export class BoardEngine {
                   this.damageZombie(z, this.computePlantDamage(180, z.x, z.y), { ignoreShield: true });
                 }
               }
-              void this.spawnSun(p.x, p.y - 34, p.y + 8, 50, true);
+              void this.spawnSun(p.x, p.y - 34, p.y + 8, 50);
             } else {
               p.specialTimer = 1.5;
             }
@@ -3386,7 +3390,7 @@ export class BoardEngine {
           audio.playSfx('Explosion', 0.9, 100);
           for (const p of [...this.plants]) {
             if (Math.hypot(p.x - z.x, p.y - z.y) <= 145) {
-              this.destroyPlantInstance(p);
+              this.removePlantKilledByZombie(p);
             }
           }
           this.killZombie(z);
@@ -3437,10 +3441,8 @@ export class BoardEngine {
           // Vehicle crushes standard plants instantly unless Caltrop/Bamboo/TallNut
           if (targetPlant.beh.kind === 'spike') {
             this.killZombie(z);
-            this.destroyPlantInstance(targetPlant);
-          } else {
-            this.destroyPlantInstance(targetPlant);
           }
+          this.removePlantKilledByZombie(targetPlant);
           continue;
         }
 
@@ -3460,7 +3462,7 @@ export class BoardEngine {
           z.hypnotized = true;
           z.container.scale.x = -Math.abs(z.container.scale.x);
           audio.playSfx('MindControlled', 0.9, 100);
-          this.destroyPlantInstance(targetPlant);
+          this.removePlantKilledByZombie(targetPlant);
           continue;
         }
         if (targetPlant.beh.kind === 'garlic') {
@@ -3482,11 +3484,11 @@ export class BoardEngine {
           z.biteTimer -= dt;
           if (z.biteTimer <= 0) {
             z.biteTimer = 0.8;
-            this.spawnSun(targetPlant.x, targetPlant.y - 30, targetPlant.y + 6, 15, true);
+            void this.spawnSun(targetPlant.x, targetPlant.y - 30, targetPlant.y + 6, 15);
           }
         }
         if (targetPlant.hp <= 0) {
-          this.destroyPlantInstance(targetPlant);
+          this.removePlantKilledByZombie(targetPlant);
         }
       } else if (this.config.mode === 'iz' && z.x <= BOARD_X - 6) {
         const brain = this.izBrains[z.row];
@@ -3747,8 +3749,10 @@ export class BoardEngine {
     y: number,
     targetY: number,
     value: number,
-    arcPop: boolean,
+    source: 'drop' | 'sky' | 'izReward' = 'drop',
   ): Promise<void> {
+    if (this.config.mode === 'iz' && source !== 'izReward') return;
+    const arcPop = source !== 'sky';
     const key = value >= 50 ? 'bigsun' : value >= 35 ? 'bluesun' : 'sun';
     const rigData = await assets.loadCommonRig(key);
     if (this.destroyed) return;

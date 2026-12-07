@@ -561,7 +561,7 @@ export interface SaveProfile {
   clearedExplore: number[];
   bestSurvivalFlags: Record<number, number>;
   bestSurvivalRounds: Record<string, number>;
-  lastDeck: number[];
+  lastDeck: DeckSlot[];
   difficulty: number;
   musicVolume: number;
   soundVolume: number;

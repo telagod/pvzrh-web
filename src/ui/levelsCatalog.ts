@@ -1124,7 +1124,7 @@ export function buildExploreBoardConfig(lvl: ExploreLevelDef, difficulty: number
     prePlants: lvl.prePlant ?? [],
     presetCards: lvl.usePlant && lvl.usePlant.length > 0 ? lvl.usePlant : undefined,
     restrictToPresetCards: !lvl.convay && Boolean(lvl.usePlant && lvl.usePlant.length > 0),
-    gloveCooldown: lvl.gloveCD > 0 ? lvl.gloveCD : 10,
+    gloveCooldown: lvl.gloveCD >= 0 && Number.isFinite(lvl.gloveCD) ? lvl.gloveCD : 10,
     difficulty,
     zombieHpMult: lvl.zombieHealthMultiplier || 1,
     zombieSpeedMult: lvl.zombieSpeedAdder || 1,
@@ -1266,11 +1266,6 @@ export function buildRecommendedDeck(board: BoardConfig, limit = 10): number[] {
     if (playableSet.has(pid) && saveManager.isPlantUnlocked(pid, board) && !out.includes(pid)) {
       out.push(pid);
       if (out.length >= limit) break;
-    }
-  }
-  if (out.length === 0) {
-    for (const pid of [0, 1]) {
-      if (playableSet.has(pid)) out.push(pid);
     }
   }
   return out;

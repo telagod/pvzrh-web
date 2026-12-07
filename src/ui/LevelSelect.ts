@@ -490,7 +490,7 @@ export class LevelSelect {
           </div>
 
           ${this.renderStarButton(-16.1, '返回菜单', 'id="ls-sub-back"')}
-          ${this.renderStarButton(736.8, '重置奖励', 'id="ls-star-reset" data-confirm="0"')}
+          ${this.renderStarButton(736.8, '重置星辉进度', 'id="ls-star-reset" data-confirm="0" title="清空星辉主线与支线的通关星数"')}
         </div>
       `;
 
@@ -510,10 +510,10 @@ export class LevelSelect {
         if (resetBtn.dataset.confirm !== '1') {
           resetBtn.dataset.confirm = '1';
           const span = resetBtn.querySelector('span');
-          if (span) span.textContent = '确认重置';
+          if (span) span.textContent = '确认清空星数';
           return;
         }
-        saveManager.resetProgress();
+        saveManager.update({ starMainCleared: [], starSubCleared: [] });
         this.advChapterIndex = 0;
         this.advSubMenu = null;
         audio.playSfx('ButtonClick', 0.8, 40);

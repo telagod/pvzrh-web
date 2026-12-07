@@ -53,7 +53,6 @@ class PvzWebApp {
         this.loading.update(0.45 + ratio * 0.45, detail, countText),
       );
       await this.openMainMenu({ managedLoader: true });
-      await this.loading.finish('欢迎回来！', this.uiRoot);
     } catch (err) {
       this.loading.showError('资源加载失败', (err as Error).message, () => location.reload());
     }
@@ -246,11 +245,11 @@ class PvzWebApp {
         }
       });
       if (token !== this.navToken) return;
-      if (needBlockingLoad) {
-        await this.loading.finish('主菜单已就绪', this.uiRoot);
+      if (opts?.managedLoader || needBlockingLoad) {
+        await this.loading.finish(opts?.managedLoader ? '欢迎回来！' : '主菜单已就绪', this.uiRoot);
       }
     } catch (err) {
-      if (token === this.navToken && (opts?.managedLoader || needBlockingLoad)) {
+      if (token === this.navToken) {
         this.loading.showError('主菜单加载失败', (err as Error).message, () => {
           void this.openMainMenu();
         });

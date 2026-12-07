@@ -138,7 +138,7 @@ export function buildAbyssStageBoardConfig(
     firstWaveDelay: 10,
     allowedZombies: spec.zombies,
     prePlants: [],
-    presetCards: warehouse.length > 0 ? [...warehouse] : [0, 1, 2, 3, 6, 13],
+    presetCards: [...warehouse],
     restrictToPresetCards: true,
     gloveCooldown: 8,
     difficulty: Math.min(5, Math.max(difficulty, stage >= 8 ? 3 : difficulty)),
