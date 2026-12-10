@@ -177,7 +177,7 @@ export class ZenGarden {
     if (this.dropAccum >= 4.0) {
       this.dropAccum = 0;
       const now = Date.now();
-      const g = saveManager.current.garden;
+      const g = structuredClone(saveManager.current.garden);
       let dropped = false;
       for (const pl of g.plants) {
         if (this.droppedCoins.length >= 10) break;

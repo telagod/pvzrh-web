@@ -1151,7 +1151,7 @@ export function buildIzBoardConfig(entry: IzLevelEntry, difficulty: number): Boa
     title: `解谜 · ${label}`,
     subtitle: `${scene.label} · 我是僵尸`,
     scene,
-    initialSun: Math.max(50, d.theSun || 150),
+    initialSun: Math.max(0, d.theSun ?? 150),
     maxWaves: 1,
     firstWaveDelay: 999,
     allowedZombies: avail.length > 0 ? avail : [0, 2, 4],
@@ -1163,7 +1163,7 @@ export function buildIzBoardConfig(entry: IzLevelEntry, difficulty: number): Boa
     tips: d.tips,
     izConfig: {
       name: entry.name,
-      redlineColumn: Math.max(1, Math.min(9, d.redlineColumn || 5)),
+      redlineColumn: Math.max(0, Math.min(9, d.redlineColumn ?? 5)),
       dropSunPerPlant: d.dropSunPerPlant || 0,
       availableZombies: avail.length > 0 ? avail : [0, 2, 4],
       plants: d.plants ?? [],

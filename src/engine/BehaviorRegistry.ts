@@ -236,7 +236,9 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   const isProducer =
     hasChain(p, 'Producer', 'SunFlower', 'TwinFlower', 'Marigold', 'FireSunshroom') || p.prodIv > 0;
 
-  if (p.layer === 'Lily' || hasChain(p, 'LilyPad')) {
+  if (hasChain(p, 'PresentZombie')) {
+    b.kind = 'zombie_present';
+  } else if (p.layer === 'Lily' || hasChain(p, 'LilyPad')) {
     b.kind = isProducer ? 'producer' : isShooter ? 'shooter' : 'lilypad';
     b.aquaticOnly = true;
   } else if (p.layer === 'Pot' || hasChain(p, 'Pot', 'XXSPot')) {
@@ -270,7 +272,7 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     b.explodeDamage = p.dmg >= 600 ? p.dmg : 1800;
   } else if (hasChain(p, 'Squash')) {
     b.kind = 'squash';
-    b.explodeRadius = 110;
+    b.explodeRadius = cls === 'DoomSquash' ? 290 : 110;
     b.explodeDamage = p.dmg >= 600 ? p.dmg : 1800;
   } else if (hasChain(p, 'Chomper')) {
     b.kind = 'chomper';

@@ -250,6 +250,7 @@ export interface PlantBehavior {
     | 'kelp'
     | 'umbrella'
     | 'gravebuster'
+    | 'zombie_present'
     | 'passive';
   bulletKind: BulletKind;
   shotCount: number;
@@ -551,6 +552,7 @@ export interface AbyssRunState {
 export interface SaveProfile {
   name: string;
   advLevel: number; // 1..45
+  classicAdventureCleared: boolean;
   starMainCleared: string[];
   starSubCleared: string[];
   clearedChallenges: string[];

@@ -7,7 +7,7 @@ import {
   formatDifficultyFull,
 } from '../save/difficulty';
 import { saveManager } from '../save/SaveManager';
-import type { BoardConfig, ExploreLevelDef, IzLevelEntry } from '../types/game';
+import type { BoardConfig, ExploreLevelDef, IzLevelEntry, SaveProfile } from '../types/game';
 import {
   bindHoverImages,
   buildExploreBoardConfig,
@@ -219,7 +219,7 @@ export class LevelSelect {
         this.renderStarChallenge(prof.difficulty, prof.clearedChallenges);
         break;
       case 'challenge':
-        this.renderChallengeMenu(prof.difficulty, prof.unlockAll, prof.advLevel, prof.clearedChallenges);
+        this.renderChallengeMenu(prof);
         break;
       case 'explore':
         this.renderExplore(prof.difficulty, prof.clearedExplore);
@@ -593,12 +593,8 @@ export class LevelSelect {
   }
 
   /** ==================== 3. CHALLENGE MENU (ChallengeMenu) ==================== */
-  private renderChallengeMenu(
-    difficulty: number,
-    unlockAll: boolean,
-    advLevel: number,
-    clearedChallenges: string[],
-  ): void {
+  private renderChallengeMenu(profile: SaveProfile): void {
+    const { difficulty, unlockAll, advLevel, classicAdventureCleared, clearedChallenges } = profile;
     const groups = getChallengeGroups(difficulty);
     const clearedSet = new Set(clearedChallenges);
     const launchMap = new Map<string, BoardConfig>();
@@ -694,7 +690,9 @@ export class LevelSelect {
         const isClassic = this.challengeGroup === 'classic';
         const advNum = cfg.adventureIndex ?? 1;
         const unlocked = !isClassic || unlockAll || advNum <= advLevel;
-        const cleared = isClassic ? advNum < advLevel : clearedSet.has(cfg.levelKey);
+        const cleared = isClassic
+          ? advNum < advLevel || (advNum === 45 && classicAdventureCleared)
+          : clearedSet.has(cfg.levelKey);
         const iconPid = cfg.presetCards?.[0] ?? grp.iconPlantId;
         const classicMeta = isClassic ? CLASSIC_ADV_CARD_META[advNum - 1] : undefined;
         const isVase = this.challengeGroup === 'vasebreaker';

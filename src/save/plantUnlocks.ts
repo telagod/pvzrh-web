@@ -1,4 +1,8 @@
-import type { BattleToolId, SaveProfile } from '../types/game';
+import type { BattleToolId, BoardConfig, SaveProfile } from '../types/game';
+
+export function usesPresetCardsOnly(board: BoardConfig): boolean {
+  return board.mode === 'abyss' || board.restrictToPresetCards === true;
+}
 
 export interface PlantUnlockRule {
   hint: string;

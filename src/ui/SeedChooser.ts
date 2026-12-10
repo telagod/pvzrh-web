@@ -8,6 +8,7 @@ import {
   isColorfulCard,
   isNormalCard,
   NORMAL_CARD_IDS,
+  usesPresetCardsOnly,
 } from '../save/plantUnlocks';
 import {
   DIFFICULTY_LEVELS,
@@ -59,10 +60,12 @@ export class SeedChooser {
   constructor(host: HTMLElement, deps: SeedChooserDeps) {
     this.host = host;
     this.deps = deps;
-    this.selected = deps.initialDeck.slice(0, MAX_SLOTS).map((s) => ({ ...s }));
     const { config } = deps;
-    this.tab = config.mode === 'abyss' || (config.restrictToPresetCards && config.presetCards?.length)
-      ? 'preset' : 'normal';
+    const restricted = usesPresetCardsOnly(config);
+    this.selected = deps.initialDeck
+      .filter((slot) => !restricted || saveManager.isPlantUnlocked(slot.plantId, config))
+      .slice(0, MAX_SLOTS).map((s) => ({ ...s }));
+    this.tab = restricted ? 'preset' : 'normal';
   }
 
   mount(): void {
@@ -73,8 +76,8 @@ export class SeedChooser {
     const { config, roundLabel, currentSun } = this.deps;
     const allPlayable = getPlayablePlants();
     const isFreePool = config.mode === 'sandbox' || saveManager.current.unlockAll;
-    const isStrictAbyss = config.mode === 'abyss';
-    const hasPreset = isStrictAbyss || Boolean(config.presetCards?.length);
+    const restricted = usesPresetCardsOnly(config);
+    const hasPreset = restricted || Boolean(config.presetCards?.length);
     const hasTips = Boolean(formatUnityRichText(config.tips));
     const unlockedNormalCnt = NORMAL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
     const unlockedColorfulCnt = COLORFUL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
@@ -151,7 +154,7 @@ export class SeedChooser {
                     : ''
                 }
                 ${
-                  isStrictAbyss
+                  restricted
                     ? ''
                     : `<button class="sc-mini-tab ${this.tab === 'normal' ? 'active' : ''}" data-sc-tab="normal">常规(${unlockedNormalCnt}/${NORMAL_CARD_IDS.length})</button>
                        <button class="sc-mini-tab ${this.tab === 'colorful' ? 'active' : ''}" data-sc-tab="colorful">彩卡(${unlockedColorfulCnt}/${COLORFUL_CARD_IDS.length})</button>

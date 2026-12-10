@@ -15,7 +15,7 @@ interface RendererLike {
   resetState?: () => void;
 }
 
-function isContextLost(app: Application): boolean {
+export function isContextLost(app: Application): boolean {
   const renderer = app.renderer as unknown as RendererLike | undefined;
   return renderer?.gl?.isContextLost?.() === true;
 }
@@ -34,7 +34,7 @@ function markRenderGroupDirty(rg: RenderGroupLike | undefined): void {
  * Attaches WebGL context loss/restoration and tab-visibility recovery handlers
  * to a PixiJS Application so switching browser tabs never leaves blank textures.
  */
-export function attachPixiRecovery(app: Application): () => void {
+export function attachPixiRecovery(app: Application, shouldTick: () => boolean = () => true): () => void {
   const canvas = app.canvas;
   let disposed = false;
   let pausedByLoss = false;
@@ -66,7 +66,7 @@ export function attachPixiRecovery(app: Application): () => void {
     renderer?.resetState?.();
     markRenderGroupDirty((app.stage as unknown as StageLike | undefined)?.renderGroup);
 
-    if (!app.ticker.started) {
+    if (!app.ticker.started && shouldTick()) {
       app.ticker.start();
     }
     try {

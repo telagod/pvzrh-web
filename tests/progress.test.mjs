@@ -6,8 +6,11 @@ import { createServer } from 'vite';
 const key = 'pvz_web_save_v1';
 const records = new Map();
 Object.defineProperty(globalThis, 'localStorage', { value: {
+  get length() { return records.size; },
+  key: (index) => [...records.keys()][index] ?? null,
   getItem: (name) => records.get(name) ?? null,
   setItem: (name, value) => records.set(name, value),
+  removeItem: (name) => records.delete(name),
 }, configurable: true });
 // Pixi reads the user agent at module initialization, including on Node 20.
 globalThis.navigator ??= { userAgent: 'node' };
@@ -105,6 +108,82 @@ test('legacy local decks migrate duplicate normal cards and survive subsequent r
   assert.deepEqual(new SaveManager().current.lastDeck, expected);
 });
 
+test('a stale tab saves to its own profile and keeps another tab’s new or deleted profile intact', () => {
+  const a = new SaveManager();
+  const b = new SaveManager();
+  const original = a.current.name;
+  a.recordAdventureWin(1);
+  a.switchProfile('新玩家');
+  a.addCoins(75);
+  b.update({ muted: true });
+  const fresh = new SaveManager();
+  assert.equal(fresh.current.name, '新玩家');
+  assert.equal(fresh.current.coins, 1575);
+  assert.equal(fresh.current.muted, false);
+  const older = fresh.listProfiles().find((p) => p.name === original);
+  assert.equal(older.advLevel, 2);
+  assert.equal(older.muted, true);
+  b.deleteProfile('新玩家');
+  a.recordFusion(1000);
+  const remaining = new SaveManager().listProfiles();
+  assert.deepEqual(remaining.map((p) => p.name), [original]);
+  assert.deepEqual(remaining[0].discoveredFusions, []);
+});
+
+test('simultaneous edits and an interrupted checkpoint survive reload exactly once', async (t) => {
+  const { SaveJournal } = await vite.ssrLoadModule('/src/save/saveJournal.ts');
+  const deferred = t.mock.method(SaveJournal.prototype, 'compact', () => {});
+  const a = new SaveManager();
+  const b = new SaveManager();
+  let overlap = true;
+  t.mock.method(localStorage, 'setItem', (name, value) => {
+    if (overlap) {
+      overlap = false;
+      b.recordFusion(1001);
+      b.addCoins(75);
+    }
+    records.set(name, value);
+  });
+  a.recordFusion(1000);
+  a.addCoins(25);
+  const verify = () => {
+    const profile = new SaveManager().current;
+    assert.deepEqual([...profile.discoveredFusions].sort(), [1000, 1001]);
+    assert.equal(profile.coins, 1600);
+  };
+  verify(); // Both pages could close before a checkpoint runs.
+  deferred.mock.restore();
+  const retained = t.mock.method(localStorage, 'removeItem', () => {});
+  verify(); // Snapshot written, records still on disk.
+  verify();
+  retained.mock.restore();
+  verify();
+  assert.deepEqual([...records.keys()], [key]);
+});
+
+test('classic level 45 records a distinct completion, including backup, migration and reset', () => {
+  records.set(key, JSON.stringify({ version: 4, activeName: '老玩家', profiles: {
+    '老玩家': { name: '老玩家', advLevel: 45 },
+  } }));
+  const save = new SaveManager();
+  assert.equal(save.current.classicAdventureCleared, false);
+  save.recordAdventureWin(44);
+  assert.equal(save.current.classicAdventureCleared, false);
+  save.recordAdventureWin(45);
+  const fresh = new SaveManager();
+  assert.equal(fresh.current.advLevel, 45);
+  assert.equal(fresh.current.classicAdventureCleared, true);
+  const backup = fresh.exportProfileJson();
+  records.clear();
+  assert.equal(new SaveManager().importProfileJson(backup).ok, true);
+  assert.equal(new SaveManager().current.classicAdventureCleared, true);
+  const legacy = new SaveManager();
+  legacy.importProfileJson('{"userName":"老玩家","advLevel":45}');
+  assert.equal(legacy.current.classicAdventureCleared, true);
+  legacy.resetProgress();
+  assert.equal(new SaveManager().current.classicAdventureCleared, false);
+});
+
 test('resetting all progress removes fusion unlocks and keeps player preferences', () => {
   const save = new SaveManager();
   save.update({ difficulty: 4, muted: true });
@@ -133,6 +212,32 @@ test('level setup respects authored glove cooldowns and the Abyss warehouse', as
   assert.equal(saveManager.isPlantUnlocked(4, abyss), false);
   assert.deepEqual(buildRecommendedDeck(buildAbyssStageBoardConfig(1, [], 2)), []);
   assert.ok(buildRecommendedDeck(getClassicAdventureLevels(2)[0]).includes(4));
+});
+
+test('every restricted exploration uses its own cards in recommendations, chooser and battle', async (t) => {
+  const assets = await loadAssets(t);
+  t.mock.method(assets, 'loadPlantRig', async () => null);
+  const { buildExploreBoardConfig, buildRecommendedDeck } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const { SeedChooser } = await vite.ssrLoadModule('/src/ui/SeedChooser.ts');
+  for (const unlockAll of [false, true]) {
+    saveManager.update({ unlockAll });
+    for (const level of assets.catalog.exploreLevels) {
+      const config = buildExploreBoardConfig(level, 2);
+      if (!config.restrictToPresetCards) continue;
+      const deck = buildRecommendedDeck(config);
+      assert.ok(deck.length && deck.every((id) => config.presetCards.includes(id)), level.name);
+    }
+  }
+  const config = buildExploreBoardConfig(assets.catalog.exploreLevels.find((level) => level.name === '魅惑坚果'), 2);
+  const slots = [{ plantId: 0 }, { plantId: 1147 }, { plantId: 1, isSubCard: true }];
+  const chooser = new SeedChooser({}, { config, initialDeck: slots });
+  assert.equal(chooser.tab, 'preset');
+  assert.deepEqual(chooser.selected, [{ plantId: 1147 }]);
+  const board = new BoardEngine({}, config, { onHudUpdate() {} });
+  t.after(() => board.destroy());
+  board.setDeckSlots(slots);
+  assert.deepEqual(board.getSnapshot().cards.map((c) => c.plantId), [1147]);
 });
 
 test('I, Zombie 1-2 grants sun when a sunflower is eaten and grants none for waiting', async (t) => {
@@ -169,6 +274,48 @@ test('I, Zombie 1-2 grants sun when a sunflower is eaten and grants none for wai
   assert.equal(board.getSnapshot().sun, level.data.theSun + 200);
 });
 
+test('I, Zombie 3-5-1 opens its preplaced boxes and eats all six brains without player input', async (t) => {
+  const assets = await loadAssets(t);
+  for (const name of ['loadPlantRig', 'loadZombieRig', 'loadCommonRig']) t.mock.method(assets, name, async () => null);
+  const { buildIzBoardConfig } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const levels = await assets.loadIzLevels();
+  const level = levels.find((entry) => entry.name === '308CustomIZ3-5-1');
+  const board = new BoardEngine({}, buildIzBoardConfig(level, 2), { onHudUpdate() {}, onGameEnd() {} });
+  t.after(() => board.destroy());
+  board.buildIzBoardOverlay();
+  await board.spawnPrePlants();
+  assert.equal(board.plants.some((p) => p.plantId === 250), false);
+  assert.deepEqual(board.zombies.map((z) => [z.zombieId, z.row, z.x]),
+    level.data.plants.filter((p) => p.thePlantType === 250).map((p) => [110, p.thePlantRow, board.colCenterX(p.thePlantColumn)]));
+  const snap = board.getSnapshot();
+  assert.equal(snap.sun, 0);
+  assert.deepEqual(snap.izZombieCards, [{ zombieId: 213, cost: 0, affordable: true }]);
+  board.phase = 'playing';
+  board.app = { destroy() {} };
+  for (let tick = 0; tick < 4800 && board.phase === 'playing'; tick++) {
+    board.tick(0.05);
+    await Promise.resolve();
+  }
+  assert.equal(board.phase, 'won');
+  assert.equal(board.getSnapshot().izBrainsLeft, 0);
+
+  const pool = new BoardEngine({}, buildIzBoardConfig(levels.find((e) => e.name === '309CustomIZ3-5-2'), 2), {
+    onHudUpdate() {},
+  });
+  t.after(() => pool.destroy());
+  await pool.spawnPrePlants();
+  const swimmers = pool.zombies.filter((z) => pool.config.scene.waterRows.includes(z.row));
+  assert.ok(swimmers.length > 0);
+  assert.ok(swimmers.every((z) => [11, 12, 13].includes(z.zombieId)));
+  pool.phase = 'playing';
+  pool.setSelectedCard(0);
+  const count = pool.zombies.length;
+  await pool.handleTileClick(0, 0);
+  assert.equal(pool.zombies.length, count + 1);
+  assert.equal(pool.getSnapshot().sun, 0);
+});
+
 async function cherryBattle(t) {
   const assets = await loadAssets(t);
   for (const method of ['loadPlantRig', 'loadZombieRig']) t.mock.method(assets, method, async () => null);
@@ -182,6 +329,73 @@ async function cherryBattle(t) {
   board.setDeck([0, 2]);
   return board;
 }
+
+test('a fused Sun Jalapeno immediately burns its row, consumes itself and records the fusion', async (t) => {
+  const board = await cherryBattle(t);
+  board.setDeck([1, 16]);
+  const row = 2, col = 2;
+  await board.spawnZombieAt(0, row, board.colCenterX(col + 4));
+  await board.spawnZombieAt(0, row - 1, board.colCenterX(col + 4));
+  const [target, adjacent] = board.zombies;
+  board.setSelectedCard(0);
+  await board.handleTileClick(row, col);
+  board.setSelectedCard(1);
+  await board.handleTileClick(row, col);
+  assert.equal(target.maxHp - target.hp, 1800);
+  assert.equal(adjacent.hp, adjacent.maxHp);
+  assert.deepEqual(board.tileGrid[row][col].mains, []);
+  assert.equal(board.fusions, 1);
+  assert.ok(saveManager.current.discoveredFusions.includes(1308));
+});
+
+test('Cattail homing shots hit the only target above or below their starting row', async (t) => {
+  const assets = await loadAssets(t);
+  t.mock.method(assets, 'loadPlantRig', async () => null);
+  t.mock.method(assets, 'loadZombieRig', async () => null);
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const { buildSandboxBoardConfig } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  for (const targetRow of [0, 5]) {
+    const board = new BoardEngine({}, buildSandboxBoardConfig(2), { onHudUpdate() {} });
+    t.after(() => board.destroy());
+    board.phase = 'playing';
+    board.setDeck([12, 1067]);
+    for (const card of [0, 1]) {
+      board.setSelectedCard(card);
+      await board.handleTileClick(2, 1);
+    }
+    await board.spawnZombieAt(0, targetRow, board.colCenterX(6));
+    const target = board.zombies[0];
+    for (let i = 0; i < 240; i++) {
+      board.updatePlants(1 / 60);
+      board.updateBullets(1 / 60);
+    }
+    assert.ok(target.hp < target.maxHp, 'target row ' + targetRow);
+  }
+});
+
+test('battle shortcuts stay disabled behind the almanac and resume after it closes', async (t) => {
+  const { BattleHud } = await vite.ssrLoadModule('/src/ui/BattleHud.ts');
+  const originalDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { body: { dataset: {} } } });
+  t.after(() => {
+    if (originalDocument) Object.defineProperty(globalThis, 'document', originalDocument);
+    else delete globalThis.document;
+  });
+  const host = { inert: true };
+  let phase = 'paused';
+  const hud = new BattleHud(host, { board: {
+    getSnapshot: () => ({ phase }), setPaused: (paused) => { phase = paused ? 'paused' : 'playing'; },
+  } });
+  hud.modalHost = { innerHTML: 'unchanged' };
+  for (const [key, code] of [['Escape', 'Escape'], [' ', 'Space'], ['1', 'Digit1']]) {
+    hud.handleKeyDown({ key, code, preventDefault() {} });
+    assert.equal(phase, 'paused');
+    assert.equal(hud.modalHost.innerHTML, 'unchanged');
+  }
+  host.inert = false;
+  hud.handleKeyDown({ key: 'Escape', preventDefault() {} });
+  assert.equal(phase, 'playing');
+});
 
 for (const bombFirst of [false, true]) {
   test(`cherry fusion (${bombFirst ? 'bomb first' : 'pea first'}) explodes once and keeps the shooter`, async (t) => {
@@ -322,4 +536,61 @@ test('a sprite frame selected at zero alpha is used when the part becomes visibl
   } finally {
     rig.destroy();
   }
+});
+
+test('rig sampling preserves independent channel lengths, stepped frames and additive poses', async () => {
+  const { UnityAnimator } = await vite.ssrLoadModule('/src/render/UnityAnimator.ts');
+  const rest = { x: 1, y: 2, rot: 0, sx: 1, sy: 1, a: 1, sp: 0, al: 1 };
+  const clips = {
+    base: { name: 'base', dur: 2, frames: 5, events: [], tracks: {
+      0: { x: [90, 100] },
+      1: { x: [0, 10, 20, 30, 40], y: [8, 12, 20], rot: [Math.PI - 0.2, -Math.PI + 0.2],
+        sx: [2], a: [1, 0, 1], sp: [2, 5, 6, 8], al: [0, 0.6, 1] },
+    } },
+    overlay: { name: 'overlay', dur: 1, frames: 2, events: [], additive: true,
+      tracks: { 1: { x: [1, 5], sx: [1, 3] } } },
+    empty: { name: 'empty', dur: 1, frames: 1, events: [], tracks: {} },
+  };
+  const pose = [];
+  const anim = new UnityAnimator({
+    rig: { data: { nodes: [rest, rest], clips } },
+    applyNodeState: (id, ...values) => { pose[id] = values; },
+  }, 'base');
+  anim.addAdditiveLoop('overlay', 0.5);
+  anim.seek(0.5);
+  assert.equal(pose[0][0], rest.x);
+  const [x, y, rot, sx, sy, active, sprite, alpha] = pose[1];
+  assert.deepEqual([x, y, sx, sy, active, sprite, alpha], [12, 10, 4, 1, 0, 5, 0.3]);
+  assert.ok(Math.abs(rot - (Math.PI - 0.1)) < 1e-12);
+  anim.clearOverlay(true);
+  anim.playBase('empty');
+  anim.seek(0);
+  assert.deepEqual(pose[1], [1, 2, 0, 1, 1, 1, 0, 1, 1]);
+});
+
+test('only a live, resumed battle restarts its render ticker', async (t) => {
+  const board = await cherryBattle(t);
+  let lost = false;
+  const ticker = {
+    started: true,
+    start() { this.started = true; },
+    stop() { this.started = false; },
+  };
+  board.app = { ticker, renderer: { gl: { isContextLost: () => lost } }, destroy() {} };
+  board.callbacks.onGameEnd = () => {};
+  board.setPaused(true);
+  assert.equal(ticker.started, false);
+  board.setPaused(false);
+  assert.equal(ticker.started, true);
+  board.setPaused(true);
+  lost = true;
+  board.setPaused(false);
+  assert.equal(ticker.started, false);
+  lost = false;
+  board.setPaused(true);
+  board.setPaused(false);
+  board.finishBattle(true);
+  board.setPaused(false);
+  assert.equal(ticker.started, false);
+  assert.equal(board.getSnapshot().phase, 'won');
 });

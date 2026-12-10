@@ -586,6 +586,35 @@ class PvzWebApp {
           ? '返回冒险秘境'
           : undefined;
 
+    const openBattleAlmanac = async () => {
+      if (hudContainer.inert || token !== this.navToken) return;
+      hudContainer.inert = true;
+      board.setPaused(true);
+      let overlay: Almanac | null = null;
+      try {
+        const { Almanac } = await import('./ui/Almanac');
+        if (token !== this.navToken) return;
+        overlay = new Almanac(almanacOverlayHost, () => {
+          if (token !== this.navToken || this.battleAlmanacOverlay !== overlay) return;
+          overlay?.destroy();
+          this.battleAlmanacOverlay = null;
+          hudContainer.inert = false;
+          board.setPaused(false);
+        }, undefined, 'plants');
+        this.battleAlmanacOverlay = overlay;
+        await overlay.mount();
+      } catch (err) {
+        if (token !== this.navToken || this.battleAlmanacOverlay !== overlay) return;
+        overlay?.destroy();
+        this.battleAlmanacOverlay = null;
+        this.loading.showError('图鉴加载失败', (err as Error).message, () => {
+          this.loading.hideImmediate();
+          hudContainer.inert = false;
+          void openBattleAlmanac();
+        });
+      }
+    };
+
     hud = new BattleHud(hudContainer, {
       config,
       board,
@@ -594,26 +623,7 @@ class PvzWebApp {
       customNextLabel,
       customExitLabel,
       onNextLevel: () => void this.launchNextLevel(config, opts),
-      onOpenAlmanac: () => {
-        if (this.battleAlmanacOverlay) return;
-        board.setPaused(true);
-        const token = this.navToken;
-        void import('./ui/Almanac').then(({ Almanac }) => {
-          if (token !== this.navToken || this.battleAlmanacOverlay) return;
-          const overlay = new Almanac(
-            almanacOverlayHost,
-            () => {
-              overlay.destroy();
-              this.battleAlmanacOverlay = null;
-              board.setPaused(false);
-            },
-            undefined,
-            'plants',
-          );
-          this.battleAlmanacOverlay = overlay;
-          void overlay.mount();
-        });
-      },
+      onOpenAlmanac: openBattleAlmanac,
       onRestart: () => this.startBattle(config, opts),
       onExitToLevels: () => {
         if (config.mode === 'travel') this.openTravel();

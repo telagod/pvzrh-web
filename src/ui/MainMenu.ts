@@ -582,21 +582,17 @@ export class MainMenu {
       return next;
     };
 
-    const sync = () => {
-      const nextDiff = applyDiffUi(diffSlider.value);
-      saveManager.update({
-        musicVolume: Number(modal.querySelector<HTMLInputElement>('#o-bgm')!.value) / 100,
-        soundVolume: Number(modal.querySelector<HTMLInputElement>('#o-sfx')!.value) / 100,
-        difficulty: nextDiff,
-        muted: modal.querySelector<HTMLInputElement>('#o-mute')!.checked,
-        autoCollect: modal.querySelector<HTMLInputElement>('#o-auto')!.checked,
-        unlockAll: modal.querySelector<HTMLInputElement>('#o-unlock')!.checked,
-      });
-    };
-    modal.querySelectorAll('input').forEach((el) => {
-      el.addEventListener('input', sync);
-      el.addEventListener('change', sync);
+    diffSlider.addEventListener('input', () => {
+      saveManager.update({ difficulty: applyDiffUi(diffSlider.value) });
     });
+    for (const [id, field] of [['o-bgm', 'musicVolume'], ['o-sfx', 'soundVolume']] as const) {
+      const input = modal.querySelector<HTMLInputElement>(`#${id}`)!;
+      input.addEventListener('input', () => saveManager.update({ [field]: Number(input.value) / 100 }));
+    }
+    for (const [id, field] of [['o-mute', 'muted'], ['o-auto', 'autoCollect'], ['o-unlock', 'unlockAll']] as const) {
+      const input = modal.querySelector<HTMLInputElement>(`#${id}`)!;
+      input.addEventListener('change', () => saveManager.update({ [field]: input.checked }));
+    }
     diffPills.forEach((btn) => {
       btn.addEventListener('click', () => {
         const next = applyDiffUi(btn.dataset.setDiff);
@@ -622,7 +618,6 @@ export class MainMenu {
     bindTwoStepConfirm('#o-reset-btn', '再按一次确认重置', () => saveManager.resetProgress());
 
     modal.querySelector('#o-close')?.addEventListener('click', () => {
-      sync();
       this.closeModal();
       this.renderDom();
     });

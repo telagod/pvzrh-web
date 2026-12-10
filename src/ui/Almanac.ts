@@ -239,26 +239,35 @@ export class Almanac {
       this.query = (e.target as HTMLInputElement).value.trim().toLowerCase();
       this.renderGrid();
     });
+    const grid = this.uiRoot.querySelector('#alm-grid')!;
+    grid.addEventListener('click', (event) => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-id]') : null;
+      if (button) {
+        audio.playSfx('SelectCard', 0.7, 40);
+        this.selectEntry(Number(button.dataset.id));
+      }
+    });
     this.uiRoot.querySelector('#alm-prev-entry')?.addEventListener('click', () => this.stepEntry(-1));
     this.uiRoot.querySelector('#alm-next-entry')?.addEventListener('click', () => this.stepEntry(1));
   }
 
   private stepEntry(delta: -1 | 1): void {
     audio.playSfx('SelectCard', 0.7, 40);
-    if (this.view === 'plants') {
-      const list = this.getFilteredPlants();
-      if (!list.length) return;
-      const curIdx = Math.max(0, list.findIndex((p) => p.id === this.selectedPlantId));
-      const next = list[(curIdx + delta + list.length) % list.length];
-      this.selectedPlantId = next.id;
-    } else {
-      const list = this.getFilteredZombies();
-      if (!list.length) return;
-      const curIdx = Math.max(0, list.findIndex((z) => z.id === this.selectedZombieId));
-      const next = list[(curIdx + delta + list.length) % list.length];
-      this.selectedZombieId = next.id;
-    }
-    this.renderGrid();
+    const grid = this.uiRoot.querySelector('#alm-grid')!;
+    const current = grid.querySelector('.active') ?? grid.firstElementChild;
+    if (!current) return;
+    const next = delta === 1
+      ? current.nextElementSibling ?? grid.firstElementChild
+      : current.previousElementSibling ?? grid.lastElementChild;
+    this.selectEntry(Number((next as HTMLButtonElement).dataset.id));
+  }
+
+  private selectEntry(id: number): void {
+    if (this.view === 'plants') this.selectedPlantId = id;
+    else this.selectedZombieId = id;
+    const grid = this.uiRoot.querySelector('#alm-grid')!;
+    grid.querySelector('.active')?.classList.remove('active');
+    grid.querySelector(`[data-id="${id}"]`)?.classList.add('active');
     void this.renderDetail();
   }
 
@@ -408,14 +417,15 @@ export class Almanac {
         .join('');
     }
 
-    this.uiRoot.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((btn) => {
+    const filters = isZ ? zFilters : sidebar;
+    filters.querySelectorAll<HTMLButtonElement>('[data-f]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.filterTag = btn.dataset.f as AlmanacFilter;
         audio.playSfx('Tap', 0.7, 35);
         void this.refreshListAndDetail();
       });
     });
-    bindHoverImages(this.uiRoot);
+    bindHoverImages(filters);
 
     this.renderGrid();
     await this.renderDetail();
@@ -507,18 +517,6 @@ export class Almanac {
         )
         .join('');
     }
-
-    gridEl.querySelectorAll<HTMLButtonElement>('[data-id]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = Number(btn.dataset.id);
-        audio.playSfx('SelectCard', 0.7, 40);
-        if (this.view === 'plants') this.selectedPlantId = id;
-        else this.selectedZombieId = id;
-        gridEl.querySelectorAll('.active').forEach((x) => x.classList.remove('active'));
-        btn.classList.add('active');
-        void this.renderDetail();
-      });
-    });
   }
 
   /** Auto-scales & centers any rig cleanly inside the square cutout window above nameplate. */
@@ -622,15 +620,14 @@ export class Almanac {
 
       infoEl.querySelectorAll<HTMLButtonElement>('[data-jump-plant]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.selectedPlantId = Number(btn.dataset.jumpPlant);
           audio.playSfx('SelectCard', 0.75, 40);
-          this.renderGrid();
-          void this.renderDetail();
+          this.selectEntry(Number(btn.dataset.jumpPlant));
         });
       });
 
       const rigData = await assets.loadPlantRig(p.id);
-      if (this.destroyed || tok !== this.clipToken || !this.previewApp || !rigData) {
+      if (this.destroyed || tok !== this.clipToken || !this.previewApp) return;
+      if (!rigData) {
         clipBar.innerHTML = '';
         return;
       }
@@ -666,7 +663,8 @@ export class Almanac {
       `;
 
       const rigData = await assets.loadZombieRig(z.id);
-      if (this.destroyed || tok !== this.clipToken || !this.previewApp || !rigData) {
+      if (this.destroyed || tok !== this.clipToken || !this.previewApp) return;
+      if (!rigData) {
         clipBar.innerHTML = '';
         return;
       }

@@ -13,22 +13,22 @@ import type {
 } from '../types/game';
 import { clampDifficulty, DEFAULT_DIFFICULTY } from './difficulty';
 import { exportProfile, readProfileBackup, restoreDeckSlots } from './profileBackup';
+import { SaveJournal, type SaveAction, type SaveChange } from './saveJournal';
 import {
   evaluatePlantUnlocked,
   REWARD_TRACKED_PLANT_IDS,
   SUPER_CHALLENGE_UNLOCKS,
   TOOL_UNLOCK_RULES,
   TRACKED_UNLOCK_TOOLS,
+  usesPresetCardsOnly,
 } from './plantUnlocks';
 
-const STORAGE_KEY = 'pvz_web_save_v1';
-const STORAGE_VERSION = 4;
+const STORAGE_VERSION = 5;
 
 /** Base starter plant IDs unlocked from day 1 (PeaShooter + SunFlower). */
 export const STARTER_PLANT_IDS: number[] = [0, 1];
 
-export function makeDefaultGarden(): GardenSaveState {
-  const now = Date.now();
+export function makeDefaultGarden(now = Date.now()): GardenSaveState {
   return {
     scene: 'day',
     goldWateringCan: false,
@@ -69,10 +69,11 @@ export function makeDefaultAbyss(): AbyssRunState {
   };
 }
 
-function makeDefaultProfile(name = '戴夫的邻居'): SaveProfile {
+function makeDefaultProfile(name = '戴夫的邻居', now = Date.now()): SaveProfile {
   return {
     name,
     advLevel: 1,
+    classicAdventureCleared: false,
     starMainCleared: [],
     starSubCleared: [],
     clearedChallenges: [],
@@ -90,323 +91,353 @@ function makeDefaultProfile(name = '戴夫的邻居'): SaveProfile {
     muted: false,
     autoCollect: false,
     coins: 1500,
-    garden: makeDefaultGarden(),
+    garden: makeDefaultGarden(now),
     travel: makeDefaultTravel(),
     abyss: makeDefaultAbyss(),
   };
 }
 
-/**
- * Multi-profile save persistence backed by `localStorage`, plus bidirectional import/export
- * compatible with PvZ Fusion PC `playerData.json`.
- */
+function normalizeStore(parsed: Partial<SaveStore> | null, now: number): SaveStore {
+  if (parsed && parsed.profiles && typeof parsed.activeName === 'string') {
+    const isLegacyV1 = !parsed.version || parsed.version < 2;
+    const active = Object.hasOwn(parsed.profiles, parsed.activeName)
+      ? parsed.activeName
+      : Object.keys(parsed.profiles)[0] || '戴夫的邻居';
+    const normalized: Record<string, SaveProfile> = Object.create(null);
+    for (const [k, v] of Object.entries(parsed.profiles)) {
+      const def = makeDefaultProfile(v?.name || k, now);
+      const disc = Array.isArray(v?.discoveredFusions) ? v.discoveredFusions : [];
+      const unlocked = isLegacyV1
+        ? Array.from(new Set([...STARTER_PLANT_IDS, ...disc]))
+        : Array.isArray(v?.unlockedPlants)
+          ? v.unlockedPlants
+          : [...STARTER_PLANT_IDS];
+      const defGarden = makeDefaultGarden(now);
+      const rawGarden = v?.garden as Partial<GardenSaveState> | undefined;
+      const garden: GardenSaveState = {
+        ...defGarden,
+        ...(rawGarden ?? {}),
+        plants: Array.isArray(rawGarden?.plants) ? rawGarden.plants : defGarden.plants,
+      };
+      const defTravel = makeDefaultTravel();
+      const rawTravel = v?.travel as Partial<TravelRunState> | undefined;
+      const travel: TravelRunState = {
+        ...defTravel,
+        ...(rawTravel ?? {}),
+        plantBuffs: Array.isArray(rawTravel?.plantBuffs) ? rawTravel.plantBuffs : [],
+        zombieBuffs: Array.isArray(rawTravel?.zombieBuffs) ? rawTravel.zombieBuffs : [],
+        purchasedUltimates: Array.isArray(rawTravel?.purchasedUltimates)
+          ? rawTravel.purchasedUltimates
+          : [],
+        clearedTravelLevels: Array.isArray(rawTravel?.clearedTravelLevels)
+          ? rawTravel.clearedTravelLevels
+          : [],
+      };
+      const defAbyss = makeDefaultAbyss();
+      const rawAbyss = v?.abyss as Partial<AbyssRunState> | undefined;
+      const abyss: AbyssRunState = {
+        ...defAbyss,
+        ...(rawAbyss ?? {}),
+        warehouse: Array.isArray(rawAbyss?.warehouse) ? rawAbyss.warehouse : defAbyss.warehouse,
+        zombieBuffs: Array.isArray(rawAbyss?.zombieBuffs) ? rawAbyss.zombieBuffs : [],
+      };
+      normalized[k] = {
+        ...def,
+        ...v,
+        name: v?.name || k,
+        classicAdventureCleared: v?.classicAdventureCleared === true,
+        advLevel: v?.classicAdventureCleared === true ? 45 : Math.max(1, Math.min(45, Math.floor(Number(v?.advLevel) || 1))),
+        unlockedPlants: unlocked,
+        discoveredFusions: disc,
+        clearedExplore: Array.isArray(v?.clearedExplore) ? v.clearedExplore : [],
+        starMainCleared: Array.isArray(v?.starMainCleared) ? v.starMainCleared : [],
+        starSubCleared: Array.isArray(v?.starSubCleared) ? v.starSubCleared : [],
+        clearedChallenges: Array.isArray(v?.clearedChallenges) ? v.clearedChallenges : [],
+        clearedIz: Array.isArray(v?.clearedIz) ? v.clearedIz : [],
+        bestSurvivalFlags: v?.bestSurvivalFlags && typeof v.bestSurvivalFlags === 'object' ? v.bestSurvivalFlags : {},
+        bestSurvivalRounds:
+          v?.bestSurvivalRounds && typeof v.bestSurvivalRounds === 'object'
+            ? v.bestSurvivalRounds
+            : {},
+        lastDeck: Array.isArray(v?.lastDeck) ? restoreDeckSlots(v.lastDeck) : [],
+        difficulty: clampDifficulty(v?.difficulty),
+        coins: typeof v?.coins === 'number' && Number.isFinite(v.coins) ? Math.max(0, v.coins) : def.coins,
+        garden,
+        travel,
+        abyss,
+      };
+    }
+    if (!normalized[active]) {
+      normalized[active] = makeDefaultProfile(active, now);
+    }
+    return { version: STORAGE_VERSION, activeName: active, profiles: normalized };
+  }
+  const def = makeDefaultProfile('戴夫的邻居', now);
+  return { version: STORAGE_VERSION, activeName: def.name, profiles: { [def.name]: def } };
+}
+
+function addOnce<T>(list: T[], value: T): void {
+  if (!list.includes(value)) list.push(value);
+}
+
+function changedFields<T extends object>(previous: T, next: T): Partial<T> {
+  if (previous === next) return { ...next };
+  const patch: Partial<T> = {};
+  for (const key of Object.keys(next) as (keyof T)[]) {
+    if (previous[key] !== next[key] && JSON.stringify(previous[key]) !== JSON.stringify(next[key])) {
+      patch[key] = next[key];
+    }
+  }
+  return patch;
+}
+
+/** Replay an edit against its originating profile, even if another tab selected a different one. */
+function applyChange(store: SaveStore, { name, at, action }: SaveChange): void {
+  if (action.kind === 'select' || action.kind === 'import') {
+    if (!Object.hasOwn(store.profiles, name)) {
+      store.profiles = { ...store.profiles, [name]: makeDefaultProfile(name, at) };
+    }
+    store.activeName = name;
+  }
+  if (!Object.hasOwn(store.profiles, name)) return;
+  const profile = store.profiles[name];
+  switch (action.kind) {
+    case 'select':
+      break;
+    case 'delete':
+      if (Object.keys(store.profiles).length > 1) {
+        delete store.profiles[name];
+        if (store.activeName === name) store.activeName = Object.keys(store.profiles)[0];
+      }
+      break;
+    case 'import':
+    case 'update':
+      Object.assign(profile, structuredClone(action.patch));
+      break;
+    case 'reset': {
+      const { difficulty, musicVolume, soundVolume, muted, autoCollect } = profile;
+      store.profiles[name] = { ...makeDefaultProfile(name, at), difficulty, musicVolume, soundVolume, muted, autoCollect };
+      break;
+    }
+    case 'garden':
+      profile.garden = { ...profile.garden, ...action.patch };
+      break;
+    case 'travel':
+      profile.travel = { ...profile.travel, ...action.patch };
+      break;
+    case 'abyss':
+      profile.abyss = { ...profile.abyss, ...action.patch };
+      break;
+    case 'coins':
+      profile.coins = Math.max(0, Math.round(profile.coins + action.delta));
+      break;
+    case 'fusion':
+      addOnce(profile.discoveredFusions, action.id);
+      addOnce(profile.unlockedPlants, action.id);
+      break;
+    case 'adventure':
+      profile.advLevel = Math.max(profile.advLevel, Math.min(45, action.id + 1));
+      if (action.id === 45) profile.classicAdventureCleared = true;
+      break;
+    case 'explore':
+      addOnce(profile.clearedExplore, action.id);
+      break;
+    case 'win':
+      addOnce(profile[action.list], action.id);
+      if (action.list === 'clearedChallenges') {
+        const reward = SUPER_CHALLENGE_UNLOCKS[action.id];
+        if (reward !== undefined) addOnce(profile.unlockedPlants, reward);
+      }
+      break;
+    case 'travelWin':
+      addOnce(profile.travel.clearedTravelLevels, action.id);
+      break;
+    case 'survivalFlags':
+      if (action.count > (profile.bestSurvivalFlags[action.scene] ?? 0)) {
+        profile.bestSurvivalFlags[action.scene] = action.count;
+      }
+      break;
+    case 'survivalRound':
+      if (action.count > (profile.bestSurvivalRounds[action.level] ?? 0)) {
+        profile.bestSurvivalRounds[action.level] = action.count;
+      }
+      break;
+  }
+}
+
 class SaveManager {
+  private readonly journal = new SaveJournal(normalizeStore, applyChange);
   private store: SaveStore;
-  private migratedOnBoot = false;
+  private activeName: string;
+  private stale = false;
+  private unsaved: SaveChange[] = [];
 
   constructor() {
-    this.store = this._load();
-    if (this.migratedOnBoot) {
-      this._save();
+    try {
+      const state = this.journal.read();
+      this.store = state.store;
+      if (state.migrate || state.keys.length) this.journal.compact();
+    } catch {
+      this.store = normalizeStore(null, Date.now());
     }
-    this._syncAudio();
+    this.activeName = this.store.activeName;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e) => {
+        if (this.journal.ownsKey(e.key)) this.stale = true;
+      });
+    }
+    this.syncAudio();
   }
 
-  private _load(): SaveStore {
+  private refresh(): void {
+    if (!this.stale) return;
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<SaveStore>;
-        if (parsed && parsed.profiles && typeof parsed.activeName === 'string') {
-          const isLegacyV1 = !parsed.version || parsed.version < 2;
-          if (!parsed.version || parsed.version < STORAGE_VERSION) this.migratedOnBoot = true;
-          const active = Object.hasOwn(parsed.profiles, parsed.activeName)
-            ? parsed.activeName
-            : Object.keys(parsed.profiles)[0] || '戴夫的邻居';
-          const normalized: Record<string, SaveProfile> = Object.create(null);
-          for (const [k, v] of Object.entries(parsed.profiles)) {
-            const def = makeDefaultProfile(v?.name || k);
-            const disc = Array.isArray(v?.discoveredFusions) ? v.discoveredFusions : [];
-            const unlocked = isLegacyV1
-              ? Array.from(new Set([...STARTER_PLANT_IDS, ...disc]))
-              : Array.isArray(v?.unlockedPlants)
-                ? v.unlockedPlants
-                : [...STARTER_PLANT_IDS];
-            const defGarden = makeDefaultGarden();
-            const rawGarden = v?.garden as Partial<GardenSaveState> | undefined;
-            const garden: GardenSaveState = {
-              ...defGarden,
-              ...(rawGarden ?? {}),
-              plants: Array.isArray(rawGarden?.plants) ? rawGarden.plants : defGarden.plants,
-            };
-            const defTravel = makeDefaultTravel();
-            const rawTravel = v?.travel as Partial<TravelRunState> | undefined;
-            const travel: TravelRunState = {
-              ...defTravel,
-              ...(rawTravel ?? {}),
-              plantBuffs: Array.isArray(rawTravel?.plantBuffs) ? rawTravel.plantBuffs : [],
-              zombieBuffs: Array.isArray(rawTravel?.zombieBuffs) ? rawTravel.zombieBuffs : [],
-              purchasedUltimates: Array.isArray(rawTravel?.purchasedUltimates)
-                ? rawTravel.purchasedUltimates
-                : [],
-              clearedTravelLevels: Array.isArray(rawTravel?.clearedTravelLevels)
-                ? rawTravel.clearedTravelLevels
-                : [],
-            };
-            const defAbyss = makeDefaultAbyss();
-            const rawAbyss = v?.abyss as Partial<AbyssRunState> | undefined;
-            const abyss: AbyssRunState = {
-              ...defAbyss,
-              ...(rawAbyss ?? {}),
-              warehouse: Array.isArray(rawAbyss?.warehouse) ? rawAbyss.warehouse : defAbyss.warehouse,
-              zombieBuffs: Array.isArray(rawAbyss?.zombieBuffs) ? rawAbyss.zombieBuffs : [],
-            };
-            normalized[k] = {
-              ...def,
-              ...v,
-              name: v?.name || k,
-              unlockedPlants: unlocked,
-              discoveredFusions: disc,
-              starMainCleared: Array.isArray(v?.starMainCleared) ? v.starMainCleared : [],
-              starSubCleared: Array.isArray(v?.starSubCleared) ? v.starSubCleared : [],
-              clearedChallenges: Array.isArray(v?.clearedChallenges) ? v.clearedChallenges : [],
-              clearedIz: Array.isArray(v?.clearedIz) ? v.clearedIz : [],
-              bestSurvivalRounds:
-                v?.bestSurvivalRounds && typeof v.bestSurvivalRounds === 'object'
-                  ? v.bestSurvivalRounds
-                  : {},
-              lastDeck: Array.isArray(v?.lastDeck) ? restoreDeckSlots(v.lastDeck) : [],
-              difficulty: clampDifficulty(v?.difficulty),
-              coins: typeof v?.coins === 'number' && Number.isFinite(v.coins) ? Math.max(0, v.coins) : def.coins,
-              garden,
-              travel,
-              abyss,
-            };
-          }
-          if (!normalized[active]) {
-            normalized[active] = makeDefaultProfile(active);
-          }
-          return { version: STORAGE_VERSION, activeName: active, profiles: normalized };
-        }
+      const previous = this.store.profiles[this.activeName];
+      const { store } = this.journal.read();
+      for (const change of this.unsaved) applyChange(store, change);
+      this.store = store;
+      if (!Object.hasOwn(store.profiles, this.activeName)) this.activeName = store.activeName;
+      this.stale = false;
+      const current = store.profiles[this.activeName];
+      if (current.muted !== previous.muted || current.musicVolume !== previous.musicVolume || current.soundVolume !== previous.soundVolume) {
+        this.syncAudio();
       }
-    } catch {
-      // Corrupted localStorage -> reset cleanly
-    }
-    const def = makeDefaultProfile('戴夫的邻居');
-    return { version: STORAGE_VERSION, activeName: def.name, profiles: { [def.name]: def } };
+    } catch { /* Keep the current session usable if browser storage is unavailable. */ }
   }
 
-  private _save(store = this.store): boolean {
+  private commit(action: SaveAction, name = this.activeName): boolean {
+    const change = { name, at: Date.now(), action: structuredClone(action) };
+    const batch = [...this.unsaved, change];
+    let persisted = false;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-      return true;
+      const { store, revision } = this.journal.read(change.at);
+      for (const edit of batch) applyChange(store, edit);
+      this.journal.append(revision, batch);
+      this.store = store;
+      this.unsaved = [];
+      this.stale = false;
+      persisted = true;
     } catch {
-      return false;
+      // Imported data is acknowledged only after it is durable.
+      if (action.kind === 'import') return false;
+      this.unsaved.push(change);
+      applyChange(this.store, change);
     }
+    const previous = this.activeName;
+    if (action.kind === 'select' || action.kind === 'import' || !Object.hasOwn(this.store.profiles, previous)) {
+      this.activeName = this.store.activeName;
+    }
+    const audioChanged = action.kind === 'update' && (
+      action.patch.muted !== undefined || action.patch.musicVolume !== undefined || action.patch.soundVolume !== undefined
+    );
+    if (previous !== this.activeName || action.kind === 'import' || audioChanged) this.syncAudio();
+    if (persisted) this.journal.compact();
+    return persisted;
   }
 
-  private _syncAudio(): void {
-    const p = this.current;
+  private syncAudio(): void {
+    const p = this.store.profiles[this.activeName];
     audio.applySettings(p.musicVolume, p.soundVolume, p.muted);
   }
 
   get current(): SaveProfile {
-    return this.store.profiles[this.store.activeName];
+    this.refresh();
+    return this.store.profiles[this.activeName];
   }
 
   listProfiles(): SaveProfile[] {
+    this.refresh();
     return Object.values(this.store.profiles);
   }
 
   switchProfile(name: string): void {
     const clean = name.trim();
-    if (!clean) {
-      return;
-    }
-    if (!Object.hasOwn(this.store.profiles, clean)) {
-      this.store.profiles = { ...this.store.profiles, [clean]: makeDefaultProfile(clean) };
-    }
-    this.store.activeName = clean;
-    this._save();
-    this._syncAudio();
+    if (clean) this.commit({ kind: 'select' }, clean);
   }
 
   deleteProfile(name: string): void {
-    const keys = Object.keys(this.store.profiles);
-    if (keys.length <= 1 || !Object.hasOwn(this.store.profiles, name)) {
-      return;
-    }
-    delete this.store.profiles[name];
-    if (this.store.activeName === name) {
-      this.store.activeName = Object.keys(this.store.profiles)[0];
-    }
-    this._save();
-    this._syncAudio();
+    this.commit({ kind: 'delete' }, name);
   }
 
   update(patch: Partial<SaveProfile>): void {
-    const nextPatch =
-      patch.difficulty !== undefined ? { ...patch, difficulty: clampDifficulty(patch.difficulty) } : patch;
-    Object.assign(this.current, nextPatch);
-    this._save();
-    this._syncAudio();
+    if (patch.difficulty !== undefined) patch = { ...patch, difficulty: clampDifficulty(patch.difficulty) };
+    this.commit({ kind: 'update', patch });
   }
 
-  recordFusion(plantId: number): void {
-    const prof = this.current;
-    if (!prof.discoveredFusions.includes(plantId)) {
-      prof.discoveredFusions.push(plantId);
-    }
-    if (!prof.unlockedPlants.includes(plantId)) {
-      prof.unlockedPlants.push(plantId);
-    }
-    this._save();
+  recordFusion(id: number): void {
+    this.commit({ kind: 'fusion', id });
   }
 
-  recordAdventureWin(advIndex: number): void {
-    const prof = this.current;
-    if (advIndex >= prof.advLevel && prof.advLevel < 45) {
-      prof.advLevel = Math.min(45, advIndex + 1);
-    }
-    this._save();
+  recordAdventureWin(id: number): void {
+    this.commit({ kind: 'adventure', id });
   }
 
-  recordStarMainWin(key: string): void {
-    const prof = this.current;
-    if (!prof.starMainCleared.includes(key)) {
-      prof.starMainCleared.push(key);
-      this._save();
-    }
+  recordStarMainWin(id: string): void {
+    this.commit({ kind: 'win', list: 'starMainCleared', id });
   }
 
-  recordStarSubWin(key: string): void {
-    const prof = this.current;
-    if (!prof.starSubCleared.includes(key)) {
-      prof.starSubCleared.push(key);
-      this._save();
-    }
+  recordStarSubWin(id: string): void {
+    this.commit({ kind: 'win', list: 'starSubCleared', id });
   }
 
-  recordChallengeWin(key: string): void {
-    const prof = this.current;
-    let dirty = false;
-    if (!prof.clearedChallenges.includes(key)) {
-      prof.clearedChallenges.push(key);
-      dirty = true;
-    }
-    const rewardPlant = SUPER_CHALLENGE_UNLOCKS[key];
-    if (rewardPlant !== undefined && !prof.unlockedPlants.includes(rewardPlant)) {
-      prof.unlockedPlants.push(rewardPlant);
-      dirty = true;
-    }
-    if (dirty) {
-      this._save();
-    }
+  recordChallengeWin(id: string): void {
+    this.commit({ kind: 'win', list: 'clearedChallenges', id });
   }
 
-  recordIzWin(name: string): void {
-    const prof = this.current;
-    if (!prof.clearedIz.includes(name)) {
-      prof.clearedIz.push(name);
-      this._save();
-    }
+  recordIzWin(id: string): void {
+    this.commit({ kind: 'win', list: 'clearedIz', id });
   }
 
-  recordExploreWin(exploreId: number): void {
-    const prof = this.current;
-    if (!prof.clearedExplore.includes(exploreId)) {
-      prof.clearedExplore.push(exploreId);
-      this._save();
-    }
+  recordExploreWin(id: number): void {
+    this.commit({ kind: 'explore', id });
   }
 
-  recordSurvivalFlags(sceneId: number, flags: number): void {
-    const prof = this.current;
-    const prev = prof.bestSurvivalFlags[sceneId] ?? 0;
-    if (flags > prev) {
-      prof.bestSurvivalFlags[sceneId] = flags;
-      this._save();
-    }
+  recordSurvivalFlags(scene: number, count: number): void {
+    this.commit({ kind: 'survivalFlags', scene, count });
   }
 
-  recordSurvivalRound(levelKey: string, roundsCompleted: number): void {
-    const prof = this.current;
-    const prev = prof.bestSurvivalRounds[levelKey] ?? 0;
-    if (roundsCompleted > prev) {
-      prof.bestSurvivalRounds[levelKey] = roundsCompleted;
-      this._save();
-    }
+  recordSurvivalRound(level: string, count: number): void {
+    this.commit({ kind: 'survivalRound', level, count });
   }
 
   setLastDeck(deck: (number | DeckSlot)[]): void {
-    this.current.lastDeck = restoreDeckSlots(deck);
-    this._save();
+    this.update({ lastDeck: restoreDeckSlots(deck) });
   }
 
   addCoins(delta: number): void {
-    this.current.coins = Math.max(0, Math.round((this.current.coins ?? 0) + delta));
-    this._save();
+    this.commit({ kind: 'coins', delta });
   }
 
   updateGarden(patch: Partial<GardenSaveState>): void {
-    this.current.garden = { ...this.current.garden, ...patch };
-    this._save();
+    this.commit({ kind: 'garden', patch });
   }
 
-  setGarden(next: GardenSaveState): void {
-    this.current.garden = next;
-    this._save();
+  setGarden(garden: GardenSaveState): void {
+    this.updateGarden(changedFields(this.store.profiles[this.activeName].garden, garden));
   }
 
-  setTravel(next: TravelRunState): void {
-    this.current.travel = next;
-    this._save();
+  setTravel(travel: TravelRunState): void {
+    this.commit({ kind: 'travel', patch: changedFields(this.store.profiles[this.activeName].travel, travel) });
   }
 
-  recordTravelLevelWin(key: string): void {
-    const trv = this.current.travel;
-    if (!trv.clearedTravelLevels.includes(key)) {
-      trv.clearedTravelLevels.push(key);
-      this._save();
-    }
+  recordTravelLevelWin(id: string): void {
+    this.commit({ kind: 'travelWin', id });
   }
 
-  setAbyss(next: AbyssRunState): void {
-    this.current.abyss = next;
-    this._save();
+  setAbyss(abyss: AbyssRunState): void {
+    this.commit({ kind: 'abyss', patch: changedFields(this.store.profiles[this.activeName].abyss, abyss) });
   }
 
   unlockAllLevels(): void {
-    const prof = this.current;
-    prof.advLevel = 45;
-    prof.unlockAll = true;
-    prof.unlockedPlants = this.getAllCatalogPlantIds();
-    this._save();
+    this.update({ advLevel: 45, classicAdventureCleared: true, unlockAll: true, unlockedPlants: this.getAllCatalogPlantIds() });
   }
 
   resetProgress(): void {
-    const prof = this.current;
-    prof.advLevel = 1;
-    prof.unlockAll = false;
-    prof.unlockedPlants = [...STARTER_PLANT_IDS];
-    prof.discoveredFusions = [];
-    prof.starMainCleared = [];
-    prof.starSubCleared = [];
-    prof.clearedChallenges = [];
-    prof.clearedExplore = [];
-    prof.clearedIz = [];
-    prof.bestSurvivalFlags = {};
-    prof.bestSurvivalRounds = {};
-    prof.lastDeck = [];
-    prof.coins = 1500;
-    prof.garden = makeDefaultGarden();
-    prof.travel = makeDefaultTravel();
-    prof.abyss = makeDefaultAbyss();
-    this._save();
+    this.commit({ kind: 'reset' });
   }
 
   isPlantUnlocked(plantId: number, board?: BoardConfig): boolean {
-    if (board?.mode === 'abyss') {
+    if (board && usesPresetCardsOnly(board)) {
       return board.presetCards?.includes(plantId) ?? false;
     }
     if (board?.mode === 'sandbox') {
@@ -489,18 +520,13 @@ class SaveManager {
     try {
       const patch = readProfileBackup(JSON.parse(text));
       const name = patch.name ?? this.current.name;
-      const existing = Object.hasOwn(this.store.profiles, name) ? this.store.profiles[name] : undefined;
-      const profile = { ...(existing ?? makeDefaultProfile(name)), ...patch };
       if (patch.unlockedPlants) {
-        profile.unlockedPlants = Array.from(new Set([...STARTER_PLANT_IDS, ...patch.unlockedPlants]));
+        patch.unlockedPlants = Array.from(new Set([...STARTER_PLANT_IDS, ...patch.unlockedPlants]));
       }
-      const next = { ...this.store, activeName: name, profiles: { ...this.store.profiles, [name]: profile } };
-      if (!this._save(next)) {
+      if (!this.commit({ kind: 'import', patch }, name)) {
         return { ok: false, message: '无法写入浏览器存储，请检查可用空间后重试。' };
       }
-      this.store = next;
-      this._syncAudio();
-      return { ok: true, message: `已成功导入存档「${name}」（冒险第 ${profile.advLevel} 关）。` };
+      return { ok: true, message: `已成功导入存档「${name}」（冒险第 ${this.current.advLevel} 关）。` };
     } catch (err) {
       return { ok: false, message: `导入失败：${(err as Error).message}` };
     }

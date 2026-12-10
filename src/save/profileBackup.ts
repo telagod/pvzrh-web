@@ -105,6 +105,14 @@ export function readProfileBackup(raw: unknown): Partial<SaveProfile> {
     if (!Number.isFinite(level) || level < 1) invalid('advLevel');
     patch.advLevel = Math.min(45, Math.floor(level));
   }
+  if (raw.classicAdventureCleared !== undefined) {
+    if (typeof raw.classicAdventureCleared !== 'boolean') invalid('classicAdventureCleared');
+    if (raw.classicAdventureCleared && patch.advLevel !== undefined && patch.advLevel < 45) invalid('advLevel');
+    patch.classicAdventureCleared = raw.classicAdventureCleared;
+    if (raw.classicAdventureCleared) patch.advLevel = 45;
+  } else if (patch.advLevel !== undefined && patch.advLevel < 45) {
+    patch.classicAdventureCleared = false;
+  }
   for (const key of ['unlockedPlants', 'discoveredFusions', 'clearedExplore'] as const) {
     const value = key === 'clearedExplore' ? raw.clearedExplore ?? raw.clearedLevels : raw[key];
     if (value === undefined) continue;

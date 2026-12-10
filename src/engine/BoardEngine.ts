@@ -2,11 +2,11 @@ import { Application, Container, Graphics, Sprite, Text, TextStyle } from 'pixi.
 import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { ParticleSystem } from '../render/ParticleSystem';
-import { attachPixiRecovery } from '../render/pixiRecovery';
+import { attachPixiRecovery, isContextLost } from '../render/pixiRecovery';
 import { UnityAnimator } from '../render/UnityAnimator';
 import { UnityRigInstance } from '../render/UnityRigInstance';
 import { clampDifficulty, getDifficultyInfo } from '../save/difficulty';
-import { NORMAL_CARD_IDS } from '../save/plantUnlocks';
+import { NORMAL_CARD_IDS, usesPresetCardsOnly } from '../save/plantUnlocks';
 import { saveManager } from '../save/SaveManager';
 import type {
   ActiveBossHudInfo,
@@ -39,6 +39,12 @@ export const UNITY_ENTITY_SCALE = 0.62;
 const CAM_X_CHOOSER = 334;
 const CAM_X_BATTLE = 135;
 const CHERRY_BOMB_ID = 2;
+const GOLD_BOX_ZOMBIE_ID = 110;
+const DUCK_ZOMBIE_IDS = [11, 12, 13];
+
+function izZombieCost(zombieId: number): number {
+  return Math.max(0, assets.getZombie(zombieId)?.val ?? 50);
+}
 
 export interface TileSlotState {
   row: number;
@@ -213,7 +219,8 @@ export class BoardEngine {
   private bgLayer = new Container();
   private tileDecalLayer = new Container();
   private groundLayer = new Container();
-  private entityLayer = new Container({ sortableChildren: true });
+  // Changing projectiles and particle geometry should not rebuild every skeletal draw instruction.
+  private entityLayer = new Container({ sortableChildren: true, isRenderGroup: true });
   private projectileLayer = new Container();
   private particleSys = new ParticleSystem();
   private fogLayer = new Container();
@@ -398,6 +405,7 @@ export class BoardEngine {
       backgroundColor: 0x0b1220,
       antialias: true,
       preference: 'webgl',
+      autoStart: false,
       autoDensity: true,
       gcActive: false,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
@@ -409,7 +417,9 @@ export class BoardEngine {
     }
 
     this.app = app;
-    this.cleanupRecovery = attachPixiRecovery(app);
+    let ready = false;
+    const shouldTick = () => ready && this.phase !== 'paused' && this.phase !== 'won' && this.phase !== 'lost';
+    this.cleanupRecovery = attachPixiRecovery(app, shouldTick);
     app.canvas.style.width = '100%';
     app.canvas.style.height = '100%';
     app.canvas.style.display = 'block';
@@ -528,6 +538,8 @@ export class BoardEngine {
       const dt = Math.min(0.05, ticker.deltaMS / 1000);
       this.tick(dt);
     });
+    ready = true;
+    if (shouldTick() && !isContextLost(app)) app.ticker.start();
 
     this.emitHud();
     onProgress?.(1, '关卡加载完成');
@@ -683,16 +695,9 @@ export class BoardEngine {
         const slot = this.tileGrid[row]?.[col];
         if (slot && waterRows.includes(row) && !slot.base && pp.theLilyType >= 0) {
           const lilyId = assets.getPlant(pp.theLilyType)?.layer === 'Lily' ? pp.theLilyType : 12;
-          await this.placePlant(lilyId, row, col, true, 'base');
+          await this.placePlant(lilyId, row, col, { skipEntryEffect: true, slotType: 'base' });
         }
-        await this.placePlant(
-          pp.thePlantType,
-          row,
-          col,
-          true,
-          undefined,
-          pp.thePlantHealth > 0 ? pp.thePlantHealth : undefined,
-        );
+        await this.placePlant(pp.thePlantType, row, col, { skipEntryEffect: true, hp: pp.thePlantHealth });
       }
       return;
     }
@@ -700,7 +705,7 @@ export class BoardEngine {
     for (const pp of this.config.prePlants) {
       const col = Math.max(0, Math.min(this.cols - 1, pp.theColumn));
       const row = Math.max(0, Math.min(this.rows - 1, pp.theRow));
-      await this.placePlant(pp.thePlantType, row, col, true);
+      await this.placePlant(pp.thePlantType, row, col, { skipEntryEffect: true });
     }
   }
 
@@ -1063,7 +1068,7 @@ export class BoardEngine {
   }
 
   setDeckSlots(slots: DeckSlot[]): void {
-    const allowed = this.config.mode === 'abyss'
+    const allowed = usesPresetCardsOnly(this.config)
       ? slots.filter(({ plantId }) => saveManager.isPlantUnlocked(plantId, this.config))
       : slots;
     this.deckSlots = allowed.map((s) => ({ ...s }));
@@ -1097,7 +1102,7 @@ export class BoardEngine {
     if (this.config.mode === 'iz') {
       const zid = this.izZombieIds[idx];
       if (zid === undefined) return;
-      const cost = Math.max(25, assets.getZombie(zid)?.val || 50);
+      const cost = izZombieCost(zid);
       if (this.sun < cost) {
         audio.playSfx('Buzzer', 0.65, 200);
         return;
@@ -1255,9 +1260,11 @@ export class BoardEngine {
   setPaused(paused: boolean): void {
     if (paused && this.phase === 'playing') {
       this.phase = 'paused';
+      this.app?.ticker?.stop();
       audio.playSfx('Pause', 0.8, 100);
     } else if (!paused && this.phase === 'paused') {
       this.phase = 'playing';
+      if (this.app && !isContextLost(this.app)) this.app.ticker?.start();
     }
     this.emitHud();
   }
@@ -1269,7 +1276,10 @@ export class BoardEngine {
   }
 
   /** Spawns a zombie immediately (used by Sandbox / E2E tests as well as waves). */
-  async spawnZombieAt(zombieId: number, row?: number, startX?: number): Promise<void> {
+  async spawnZombieAt(
+    zombieId: number, row?: number, startX?: number,
+    predecessor?: Pick<ZombieInstance, 'hypnotized' | 'wpIdx'>,
+  ): Promise<void> {
     if (this.destroyed) return;
     const zDef = assets.getZombie(zombieId) ?? assets.getZombie(0);
     if (!zDef) return;
@@ -1310,6 +1320,7 @@ export class BoardEngine {
     container.position.set(x, y);
     container.scale.set(UNITY_ENTITY_SCALE);
     container.zIndex = y + 2;
+    if (predecessor?.hypnotized) container.scale.x *= -1;
     this.entityLayer.addChild(container);
 
     let rig: UnityRigInstance | null = null;
@@ -1350,7 +1361,7 @@ export class BoardEngine {
       freezeTimer: 0,
       butterTimer: 0,
       flashTimer: 0,
-      hypnotized: false,
+      hypnotized: predecessor?.hypnotized ?? false,
       enraged: false,
       hasVaulted: false,
       headDropped: false,
@@ -1358,7 +1369,7 @@ export class BoardEngine {
       dieTimer: 0,
       biteTimer: 0,
       jackTimer: beh.explodeTimer,
-      wpIdx: wps && wps.length >= 2 ? 1 : undefined,
+      wpIdx: predecessor?.wpIdx ?? (wps && wps.length >= 2 ? 1 : undefined),
       isPreviewOnly: false,
       previewWanderDir: 1,
       rig,
@@ -1682,7 +1693,7 @@ export class BoardEngine {
       if (this.selectedCardIndex >= 0) {
         const zid = this.izZombieIds[this.selectedCardIndex];
         if (zid === undefined) return;
-        const cost = Math.max(25, assets.getZombie(zid)?.val || 50);
+        const cost = izZombieCost(zid);
         if (col < this.config.izConfig.redlineColumn || this.sun < cost) {
           audio.playSfx('Buzzer', 0.65, 180);
           return;
@@ -1872,7 +1883,7 @@ export class BoardEngine {
       this.destroyPlantInstance(ex, slot);
       this.particleSys.emitFusionBurst(x, y);
       audio.playSfx(['PlantGrow', 'Chime'], 0.9, 60);
-      await this.placePlant(action.resultId, row, col, true, targetSlotType);
+      await this.placePlant(action.resultId, row, col, { slotType: targetSlotType });
       if (this.destroyed) return false;
       this.fusions++;
       saveManager.recordFusion(action.resultId);
@@ -1884,13 +1895,9 @@ export class BoardEngine {
       return true;
     }
 
-    const placed = await this.placePlant(
-      plantId,
-      row,
-      col,
-      Boolean(opts?.suppressSpawnEffect),
-      action.slotType,
-    );
+    const placed = await this.placePlant(plantId, row, col, {
+      slotType: action.slotType, skipEntryEffect: opts?.suppressSpawnEffect,
+    });
     if (placed && opts?.preserveExactHp !== undefined) {
       placed.hp = Math.max(10, Math.min(placed.maxHp, Math.round(opts.preserveExactHp)));
     } else if (placed && opts?.preserveHpRatio !== undefined) {
@@ -1917,19 +1924,22 @@ export class BoardEngine {
     plantId: number,
     row: number,
     col: number,
-    instantAction = false,
-    forcedSlot?: PlantInstance['slotType'],
-    overrideHp?: number,
+    options: { skipEntryEffect?: boolean; slotType?: PlantInstance['slotType']; hp?: number } = {},
   ): Promise<PlantInstance | null> {
     const slot = this.tileGrid[row]?.[col];
     const def = assets.getPlant(plantId);
     if (!slot || !def) return null;
 
     const beh = getPlantBehavior(plantId);
-    const slotType = forcedSlot ?? this.resolveSlotType(def, 'main');
+    if (beh.kind === 'zombie_present') {
+      const water = this.config.scene.waterRows.includes(row);
+      const zombieId = water ? DUCK_ZOMBIE_IDS[Math.floor(Math.random() * DUCK_ZOMBIE_IDS.length)] : GOLD_BOX_ZOMBIE_ID;
+      await this.spawnZombieAt(zombieId, row, this.colCenterX(col));
+      return null;
+    }
+    const slotType = options.slotType ?? this.resolveSlotType(def, 'main');
     const hpMult = this.config.modifiers?.plantHpMult ?? 1;
-    const baseResolvedHp = overrideHp && overrideHp > 0 ? overrideHp : beh.maxHp;
-    const resolvedHp = overrideHp && overrideHp > 0 ? baseResolvedHp : Math.max(1, Math.round(baseResolvedHp * hpMult));
+    const resolvedHp = options.hp && options.hp > 0 ? options.hp : Math.max(1, Math.round(beh.maxHp * hpMult));
 
     // Compute subtle offset when stacking up to 3 puffs or Stacker tower plants on one tile
     let offsetX = 0;
@@ -2001,9 +2011,25 @@ export class BoardEngine {
     }
     this.plants.push(inst);
 
-    if (plantId === CHERRY_BOMB_ID && !instantAction) {
-      this.startCherryBlast(x, y, inst);
-      return inst;
+    if (!options.skipEntryEffect) {
+      switch (beh.kind) {
+        case 'instant_bomb':
+          if (plantId === CHERRY_BOMB_ID) this.startCherryBlast(x, y, inst);
+          else this.triggerBombPlant(inst, 'cherry');
+          return inst;
+        case 'instant_row':
+          this.triggerRowJalapeno(inst);
+          return inst;
+        case 'instant_doom':
+          this.triggerBombPlant(inst, 'doom');
+          return inst;
+        case 'instant_ice':
+          this.triggerIceShroom(inst);
+          return inst;
+        case 'blover':
+          this.triggerBlover(inst);
+          return inst;
+      }
     }
     const rigData = await assets.loadPlantRig(plantId);
     if (!this.destroyed && !inst.dead && rigData) {
@@ -2025,21 +2051,6 @@ export class BoardEngine {
           void this.spawnSun(inst.x + (Math.random() - 0.5) * 18, inst.y - 24, inst.y + 6, inst.beh.sunAmount);
         }
       };
-    }
-
-    if (!instantAction) {
-      // Trigger immediate instant effects cleanly
-      if (beh.kind === 'instant_bomb') {
-        this.triggerBombPlant(inst, 'cherry');
-      } else if (beh.kind === 'instant_row') {
-        this.triggerRowJalapeno(inst);
-      } else if (beh.kind === 'instant_doom') {
-        this.triggerBombPlant(inst, 'doom');
-      } else if (beh.kind === 'instant_ice') {
-        this.triggerIceShroom(inst);
-      } else if (beh.kind === 'blover') {
-        this.triggerBlover(inst);
-      }
     }
 
     return inst;
@@ -2231,7 +2242,7 @@ export class BoardEngine {
     this.updateBullets(dt);
     this.updateMowers(dt);
     this.updateSuns(dt);
-    this.updateHoverDecal(rawDt);
+    this.updateHoverDecal();
     this.particleSys.update(dt);
 
     if (this.hugeWaveTimer > 0) {
@@ -2309,9 +2320,9 @@ export class BoardEngine {
     const aliveZombies = this.zombies.filter((z) => !z.removed && !z.dying).length;
     const minCost =
       this.izZombieIds.length > 0
-        ? Math.min(...this.izZombieIds.map((zid) => Math.max(25, assets.getZombie(zid)?.val || 50)))
+        ? Math.min(...this.izZombieIds.map(izZombieCost))
         : 50;
-    if (aliveZombies === 0 && this.suns.length === 0 && this.sun < minCost) {
+    if (aliveZombies === 0 && this.pendingZombieSpawns === 0 && this.suns.length === 0 && this.sun < minCost) {
       this.izStallTimer += dt;
       if (this.izStallTimer >= 1.8) {
         this.finishBattle(false);
@@ -2327,7 +2338,7 @@ export class BoardEngine {
     }
     if (this.config.mode === 'vasebreaker' && this.config.vasebreakerConfig) {
       const aliveHostiles = this.zombies.filter((z) => !z.dying && !z.hypnotized && !z.removed).length;
-      if (this.vases.length > 0 && this.vases.every((v) => v.broken) && aliveHostiles === 0) {
+      if (this.vases.length > 0 && this.vases.every((v) => v.broken) && aliveHostiles === 0 && this.pendingZombieSpawns === 0) {
         this.finishBattle(true);
       }
       return;
@@ -2477,7 +2488,7 @@ export class BoardEngine {
 
       // Official Difficulty 5 (炼狱): >= 4-flag levels spawn final-wave elite reinforcements
       if (isFinal && this.config.difficulty >= 5 && maxWaves >= 40 && this.config.mode !== 'tower') {
-        const adv45Cleared = saveManager.current.unlockAll || saveManager.current.advLevel >= 45;
+        const adv45Cleared = saveManager.current.unlockAll || saveManager.current.classicAdventureCleared;
         const reinforceIds = adv45Cleared ? [201, 204, 203] : [43];
         for (const eid of reinforceIds) {
           if (assets.getZombie(eid)) {
@@ -2589,8 +2600,10 @@ export class BoardEngine {
   }
 
   private updatePlants(dt: number): void {
-    for (let i = this.plants.length - 1; i >= 0; i--) {
-      const p = this.plants[i];
+    // An I, Zombie Doom Squash can remove several plants in the same update.
+    const plants = this.plants.slice();
+    for (let i = plants.length - 1; i >= 0; i--) {
+      const p = plants[i];
       if (p.dead) continue;
 
       if (p.frozenTimer > 0) {
@@ -2817,12 +2830,22 @@ export class BoardEngine {
 
       // Squash leap smash
       if (p.beh.kind === 'squash') {
-        const hit = this.findNearestHostileInRow(p.row, p.x, 78);
+        const doom = p.def.scriptClass === 'DoomSquash';
+        const hit = doom
+          ? this.findNearestHostileInRow(p.row, p.x, 3 * this.cellW, 2 * this.cellW)
+          : this.findNearestHostileInRow(p.row, p.x, 78);
         if (hit) {
           audio.playSfx(['SquashHmm', 'SquashHmm2'], 0.9, 100);
           p.x = hit.x;
           p.y = hit.y;
-          this.triggerBombPlant(p, 'cherry');
+          if (doom && this.config.mode === 'iz') {
+            for (const other of plants) {
+              if (other !== p && !other.dead && Math.hypot(other.x - p.x, other.y - p.y) <= p.beh.explodeRadius) {
+                this.destroyPlantInstance(other);
+              }
+            }
+          }
+          this.triggerBombPlant(p, doom ? 'doom' : 'cherry');
           continue;
         }
       }
@@ -3005,7 +3028,7 @@ export class BoardEngine {
     }
 
     if (p.beh.lanes === 'homing') {
-      this.spawnBullet({ p, sx, sy, vx: 380, vy: -40, row: p.row, lobbed: false, homing: true });
+      this.spawnBullet({ p, sx, sy, vx: 380, vy: -40, row: -1, lobbed: false, homing: true });
       return;
     }
 
@@ -3133,8 +3156,9 @@ export class BoardEngine {
           const dx = tgt.x - b.x;
           const dy = (tgt.y - 42) - b.y;
           const len = Math.max(1, Math.hypot(dx, dy));
-          b.vx = (dx / len) * 420;
-          b.vy = (dy / len) * 420;
+          const scale = Math.min(420 / len, 1 / dt);
+          b.vx = dx * scale;
+          b.vy = dy * scale;
         }
       }
 
@@ -3357,6 +3381,21 @@ export class BoardEngine {
     if (this.gloveHeldZombie === z) {
       this.gloveHeldZombie = null;
     }
+    if (z.zombieId === GOLD_BOX_ZOMBIE_ID) {
+      // Golden boxes leave a full-health, non-ultimate zombie where their armor breaks.
+      const water = this.config.scene.waterRows.includes(z.row);
+      const pool = Object.values(assets.catalog.zombies).filter((candidate) =>
+        candidate.hasRig && candidate.val > 0 && !candidate.baseChain.includes('RandomZombie') &&
+        !candidate.tags.some((tag) => ['BannedInRandomZombies', 'UltimateZombie', 'BossZombies'].includes(tag)) &&
+        candidate.tags.includes('WaterZombie') === water,
+      );
+      const replacement = pool[Math.floor(Math.random() * pool.length)];
+      z.removed = true;
+      z.rig?.destroy();
+      z.container.destroy({ children: true });
+      void this.spawnZombieAt(replacement?.id ?? (water ? 11 : 0), z.row, z.x, z);
+      return;
+    }
     z.dying = true;
     z.hpBar.visible = false;
     this.kills++;
@@ -3374,6 +3413,10 @@ export class BoardEngine {
       const z = this.zombies[i];
       if (z.removed) {
         this.zombies.splice(i, 1);
+        continue;
+      }
+      if (z.zombieId === GOLD_BOX_ZOMBIE_ID && z.a1Hp <= 0) {
+        this.killZombie(z);
         continue;
       }
 
@@ -3778,7 +3821,8 @@ export class BoardEngine {
   private triggerBombPlant(inst: PlantInstance, theme: 'cherry' | 'doom'): void {
     this.explodeBombAt(inst.plantId, inst.x, inst.y, theme);
     if (theme === 'doom') {
-      const slot = this.tileGrid[inst.row]?.[inst.col];
+      const col = Math.floor((inst.x - BOARD_X) / this.cellW);
+      const slot = this.tileGrid[inst.row]?.[col];
       if (slot) slot.craterTimer = 60;
     }
     this.destroyPlantInstance(inst);
@@ -3948,13 +3992,19 @@ export class BoardEngine {
     }
   }
 
-  private updateHoverDecal(rawDt: number): void {
-    const g = this.hoverGraphics;
-    g.clear();
-    this.fusionPreviewLabel.visible = false;
+  private updateHoverDecal(): void {
+    if (this.hoverGraphics.context.instructions.length) this.hoverGraphics.clear();
+    const tile = this.hoverTile;
+    const label = tile && this.phase === 'playing' ? this.drawHoverTile(tile.row, tile.col) : undefined;
+    this.fusionPreviewLabel.visible = label !== undefined;
+    if (label !== undefined && tile) {
+      this.fusionPreviewLabel.text = label;
+      this.fusionPreviewLabel.position.set(this.colCenterX(tile.col), this.rowY0 + tile.row * this.cellH - 4);
+    }
+  }
 
-    if (this.phase !== 'playing' || !this.hoverTile) return;
-    const { row, col } = this.hoverTile;
+  private drawHoverTile(row: number, col: number): string | undefined {
+    const g = this.hoverGraphics;
     const x0 = BOARD_X + col * this.cellW;
     const y0 = this.rowY0 + row * this.cellH;
     const cx = x0 + this.cellW / 2;
@@ -3968,11 +4018,9 @@ export class BoardEngine {
         g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
           .fill({ color: allowed ? 0x4ade80 : 0xef4444, alpha: allowed ? 0.22 : 0.2 })
           .stroke({ width: 2.5, color: allowed ? 0x86efac : 0xf87171, alpha: 0.9 });
-        this.fusionPreviewLabel.text = allowed
+        return allowed
           ? `🧟 投放: ${zDef?.name ?? ''}`
           : '需在红线右侧投放';
-        this.fusionPreviewLabel.position.set(cx, y0 - 4);
-        this.fusionPreviewLabel.visible = true;
       }
       return;
     }
@@ -3988,10 +4036,7 @@ export class BoardEngine {
       g.circle(cx, y0 + this.cellH / 2, this.cellW * 1.15)
         .fill({ color: 0xf97316, alpha: 0.14 * pulse })
         .stroke({ width: 2.5, color: 0xfb923c, alpha: 0.9 });
-      this.fusionPreviewLabel.text = '点击重锤范围';
-      this.fusionPreviewLabel.position.set(cx, y0 - 4);
-      this.fusionPreviewLabel.visible = true;
-      return;
+      return '点击重锤范围';
     }
 
     if (this.wheelbarrowActive && !this.wheelbarrowStored) {
@@ -4003,34 +4048,25 @@ export class BoardEngine {
       g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
         .fill({ color, alpha: cand ? 0.22 * pulse : 0.08 })
         .stroke({ width: 2.5, color: strokeColor, alpha: 0.9 });
-      this.fusionPreviewLabel.text = blocked
+      return blocked
         ? '不可收纳机械坚果'
         : cand
           ? `收纳：${cand.def.name}`
           : '点击有植物的格子收纳';
-      this.fusionPreviewLabel.position.set(cx, y0 - 4);
-      this.fusionPreviewLabel.visible = true;
-      return;
     }
 
     if (this.fertilizerActive) {
       g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
         .fill({ color: 0xa3e635, alpha: 0.22 * pulse })
         .stroke({ width: 2.5, color: 0xd9f99d, alpha: 0.95 });
-      this.fusionPreviewLabel.text = '点击施肥回血并结束蓄力';
-      this.fusionPreviewLabel.position.set(cx, y0 - 4);
-      this.fusionPreviewLabel.visible = true;
-      return;
+      return '点击施肥回血并结束蓄力';
     }
 
     if (this.gloveActive && this.gloveHeldZombie) {
       g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
         .fill({ color: 0xa855f7, alpha: 0.18 * pulse })
         .stroke({ width: 2.5, color: 0xd8b4fe, alpha: 0.9 });
-      this.fusionPreviewLabel.text = `移动僵尸 → 第${row + 1}行`;
-      this.fusionPreviewLabel.position.set(cx, y0 - 4);
-      this.fusionPreviewLabel.visible = true;
-      return;
+      return `移动僵尸 → 第${row + 1}行`;
     }
 
     const activeId =
@@ -4048,10 +4084,7 @@ export class BoardEngine {
         g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
           .fill({ color: 0xf59e0b, alpha: 0.22 * pulse })
           .stroke({ width: 2.5, color: 0xfde047, alpha: 0.95 });
-        this.fusionPreviewLabel.text = '🏺 点击砸罐';
-        this.fusionPreviewLabel.position.set(cx, y0 - 4);
-        this.fusionPreviewLabel.visible = true;
-        return;
+        return '🏺 点击砸罐';
       }
       if (this.gloveActive && !this.gloveHeldPlant) {
         g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4).stroke({
@@ -4074,21 +4107,19 @@ export class BoardEngine {
       g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
         .fill({ color: 0xfacc15, alpha: 0.24 * pulse })
         .stroke({ width: 3, color: 0xfde047, alpha: 0.95 });
-      this.fusionPreviewLabel.text = `⚡ 融合 → ${targetDef?.name ?? ''}`;
-      this.fusionPreviewLabel.position.set(cx, y0 - 4);
-      this.fusionPreviewLabel.visible = true;
+      return `⚡ 融合 → ${targetDef?.name ?? ''}`;
     } else {
       g.rect(x0 + 2, y0 + 2, this.cellW - 4, this.cellH - 4)
-        .fill({ color: 0x4ade80, alpha: 0.14 + rawDt * 0 })
+        .fill({ color: 0x4ade80, alpha: 0.14 })
         .stroke({ width: 2, color: 0x86efac, alpha: 0.8 });
     }
   }
 
-  private findNearestHostileInRow(row: number, x: number, maxDist: number): ZombieInstance | null {
+  private findNearestHostileInRow(row: number, x: number, maxDist: number, behind = maxDist): ZombieInstance | null {
     let best: ZombieInstance | null = null;
     let bestD = maxDist;
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized || z.row !== row) continue;
+      if (z.removed || z.dying || z.hypnotized || z.row !== row || z.x < x - behind) continue;
       const d = Math.abs(z.x - x);
       if (d <= bestD) {
         bestD = d;
@@ -4136,6 +4167,7 @@ export class BoardEngine {
   private finishBattle(won: boolean): void {
     if (this.phase === 'won' || this.phase === 'lost') return;
     this.phase = won ? 'won' : 'lost';
+    this.app?.ticker?.stop();
     audio.stopBgm();
     audio.playSfx(won ? 'winmusic' : 'LoseMusic', 0.9, 100);
     this.emitHud();
@@ -4171,7 +4203,7 @@ export class BoardEngine {
 
     const izZombieCards: IzZombieCardState[] = isIz
       ? this.izZombieIds.map((zid) => {
-          const cost = Math.max(25, assets.getZombie(zid)?.val || 50);
+          const cost = izZombieCost(zid);
           return {
             zombieId: zid,
             cost,

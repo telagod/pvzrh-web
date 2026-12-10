@@ -29,6 +29,10 @@ export interface BattleHudDeps {
   onExitToMenu: () => void;
 }
 
+function setText(element: HTMLElement, value: string): void {
+  if (element.textContent !== value) element.textContent = value;
+}
+
 /**
  * In-Game HUD matching PvZ Fusion visuals:
  * standard `seed_bank.webp`, Conveyor Belt (`conveyor_backdrop.webp` + `conveyor_belt.webp`),
@@ -39,6 +43,7 @@ export class BattleHud {
   private readonly host: HTMLElement;
   private readonly deps: BattleHudDeps;
 
+  private shell: HTMLElement | null = null;
   private sunSlotEl!: HTMLElement;
   private sunEl!: HTMLElement;
   private seedBankWrap!: HTMLElement;
@@ -98,6 +103,7 @@ export class BattleHud {
   private waveTextEl!: HTMLElement;
   private statsEl!: HTMLElement;
   private waveAlertEl!: HTMLElement;
+  private waveAlertImg!: HTMLImageElement;
   private toastContainer!: HTMLElement;
   private modalHost!: HTMLElement;
 
@@ -212,7 +218,7 @@ export class BattleHud {
           </div>
         </div>
 
-        <div class="bh-wave-alert" id="bh-wave-alert"></div>
+        <div class="bh-wave-alert" id="bh-wave-alert"><img alt="" /></div>
         <div class="bh-toasts" id="bh-toasts"></div>
         <div id="bh-maliang-host"></div>
 
@@ -245,6 +251,7 @@ export class BattleHud {
       </div>
     `;
 
+    this.shell = this.host.querySelector('#bh-shell');
     this.seedBankWrap = this.host.querySelector('#bh-seedbank-wrap')!;
     this.sunSlotEl = this.host.querySelector('#bh-sun-slot')!;
     this.sunEl = this.host.querySelector('#bh-sun-val')!;
@@ -292,6 +299,7 @@ export class BattleHud {
     this.waveTextEl = this.host.querySelector('#bh-wave-text')!;
     this.statsEl = this.host.querySelector('#bh-stats')!;
     this.waveAlertEl = this.host.querySelector('#bh-wave-alert')!;
+    this.waveAlertImg = this.waveAlertEl.querySelector('img')!;
     this.toastContainer = this.host.querySelector('#bh-toasts')!;
     this.modalHost = this.host.querySelector('#bh-modal-host')!;
 
@@ -357,7 +365,7 @@ export class BattleHud {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (document.body.dataset.loading === '1') return;
+    if (this.host.inert || document.body.dataset.loading === '1') return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
@@ -395,16 +403,15 @@ export class BattleHud {
   }
 
   update(snap: HudSnapshot): void {
-    const shell = this.host.querySelector('#bh-shell') as HTMLElement | null;
-    if (!shell) return;
-    shell.style.display = snap.phase === 'choosing' ? 'none' : 'flex';
+    if (!this.shell) return;
+    this.shell.style.display = snap.phase === 'choosing' ? 'none' : 'flex';
     if (snap.phase === 'choosing') return;
 
     this.seedBankWrap.style.display = snap.conveyorMode ? 'none' : 'flex';
     this.conveyorWrap.style.display = snap.conveyorMode ? 'block' : 'none';
     this.toolsWrap.style.display = snap.izMode ? 'none' : 'flex';
     this.sunSlotEl.style.display = snap.conveyorMode ? 'none' : 'flex';
-    this.sunEl.textContent = snap.infiniteSun ? '∞' : String(snap.sun);
+    setText(this.sunEl, snap.infiniteSun ? '∞' : String(snap.sun));
 
     if (snap.conveyorMode) {
       this.syncConveyorTrack(snap);
@@ -436,6 +443,7 @@ export class BattleHud {
         item.btn.classList.toggle('sun-short', sunShort);
         item.btn.classList.toggle('unaffordable', cooling || sunShort);
         if (cooling) {
+          if (!item.wasCooling) item.btn.classList.remove('cd-ready-flash');
           const pct = Math.max(0, Math.min(100, (c.cooldownLeft / c.cooldownTotal) * 100));
           item.cdEl.style.height = `${pct.toFixed(1)}%`;
           item.cdEl.style.display = 'block';
@@ -443,8 +451,6 @@ export class BattleHud {
           item.cdEl.style.height = '0%';
           item.cdEl.style.display = 'none';
           if (item.wasCooling) {
-            item.btn.classList.remove('cd-ready-flash');
-            void item.btn.offsetWidth;
             item.btn.classList.add('cd-ready-flash');
           }
         }
@@ -480,19 +486,17 @@ export class BattleHud {
     } else {
       this.gloveHeldEl.style.display = 'none';
     }
-    this.gloveSwitchBtn.textContent = snap.gloveMode === 'zombie' ? '僵手⇄' : '植手⇄';
+    setText(this.gloveSwitchBtn, snap.gloveMode === 'zombie' ? '僵手⇄' : '植手⇄');
     this.gloveSwitchBtn.classList.toggle('zombie-mode', snap.gloveMode === 'zombie');
-    this.gloveLabelEl.textContent =
-      hasGloveHeld ? '' : snap.gloveCooldownLeft > 0.1 ? `${Math.ceil(snap.gloveCooldownLeft)}s` : '';
+    setText(this.gloveLabelEl, hasGloveHeld ? '' : snap.gloveCooldownLeft > 0.1 ? `${Math.ceil(snap.gloveCooldownLeft)}s` : '');
 
     this.timeStopBtn.classList.toggle('active', snap.timeStopActive);
     this.timeStopBtn.classList.toggle('timestop-on', snap.timeStopActive);
-    this.timeStopBtn.textContent = snap.timeStopActive ? '时停中' : '时停';
+    setText(this.timeStopBtn, snap.timeStopActive ? '时停中' : '时停');
 
     this.hammerBtn.classList.toggle('active', snap.hammerActive);
     this.hammerBtn.classList.toggle('cooling', snap.hammerCooldownLeft > 0.1);
-    this.hammerCdEl.textContent =
-      snap.hammerCooldownLeft > 0.1 ? `${Math.ceil(snap.hammerCooldownLeft)}s` : '';
+    setText(this.hammerCdEl, snap.hammerCooldownLeft > 0.1 ? `${Math.ceil(snap.hammerCooldownLeft)}s` : '');
 
     this.wheelbarrowBtn.classList.toggle('active', snap.wheelbarrowActive);
     this.wheelbarrowBtn.classList.toggle(
@@ -500,30 +504,28 @@ export class BattleHud {
       snap.wheelbarrowCooldownLeft > 0.1 && snap.wheelbarrowStoredPlantId === null,
     );
     this.wheelbarrowBtn.classList.toggle('has-stored', snap.wheelbarrowStoredPlantId !== null);
+    this.wheelbarrowLblEl.classList.toggle('stored', snap.wheelbarrowStoredPlantId !== null);
     if (snap.wheelbarrowStoredPlantId !== null) {
       const p = assets.getPlant(snap.wheelbarrowStoredPlantId);
       const src = `assets/portraits/plants/${p?.portrait ?? `p_${snap.wheelbarrowStoredPlantId}.webp`}`;
       if (!this.wheelbarrowHeldEl.src.endsWith(src)) this.wheelbarrowHeldEl.src = src;
       this.wheelbarrowHeldEl.style.display = 'block';
-      this.wheelbarrowCdEl.textContent = '';
-      this.wheelbarrowLblEl.textContent = '待放';
-      this.wheelbarrowLblEl.classList.add('stored');
+      setText(this.wheelbarrowCdEl, '');
+      setText(this.wheelbarrowLblEl, '待放');
     } else {
       this.wheelbarrowHeldEl.style.display = 'none';
-      this.wheelbarrowCdEl.textContent =
-        snap.wheelbarrowCooldownLeft > 0.1 ? `${Math.ceil(snap.wheelbarrowCooldownLeft)}s` : '';
-      this.wheelbarrowLblEl.textContent = '手推车';
-      this.wheelbarrowLblEl.classList.remove('stored');
+      setText(this.wheelbarrowCdEl, snap.wheelbarrowCooldownLeft > 0.1 ? `${Math.ceil(snap.wheelbarrowCooldownLeft)}s` : '');
+      setText(this.wheelbarrowLblEl, '手推车');
     }
 
     this.fertilizerBtn.classList.toggle('active', snap.fertilizerActive);
     this.fertilizerBtn.classList.toggle('cooling', snap.fertilizerCharges <= 0);
-    this.fertilizerCountEl.textContent = `×${snap.fertilizerCharges}`;
+    setText(this.fertilizerCountEl, `×${snap.fertilizerCharges}`);
     if (snap.fertilizerCharges >= 5) {
       this.fertilizerTimerEl.style.display = 'none';
     } else {
       this.fertilizerTimerEl.style.display = 'inline-block';
-      this.fertilizerTimerEl.textContent = `${snap.fertilizerNextSec}s`;
+      setText(this.fertilizerTimerEl, `${snap.fertilizerNextSec}s`);
     }
 
     let hintText = '';
@@ -558,10 +560,10 @@ export class BattleHud {
       hintBtn = '关闭时停';
     }
     if (hintText) {
-      this.toolHintTextEl.textContent = hintText;
+      setText(this.toolHintTextEl, hintText);
       this.toolHintEl.style.display = 'flex';
       if (hintBtn) {
-        this.toolHintCancelBtn.textContent = hintBtn;
+        setText(this.toolHintCancelBtn, hintBtn);
         this.toolHintCancelBtn.style.display = 'inline-flex';
       } else {
         this.toolHintCancelBtn.style.display = 'none';
@@ -578,42 +580,42 @@ export class BattleHud {
       this.bossBarEl.style.display = 'flex';
       const bossSrc = `assets/portraits/zombies/${snap.activeBoss.portrait}`;
       if (!this.bossPortEl.src.endsWith(bossSrc)) this.bossPortEl.src = bossSrc;
-      this.bossNameEl.textContent = snap.activeBoss.name;
+      setText(this.bossNameEl, snap.activeBoss.name);
       const hpPct = Math.max(0, Math.min(100, (snap.activeBoss.hp / Math.max(1, snap.activeBoss.maxHp)) * 100));
       const armorPct = snap.activeBoss.armorMax > 0
         ? Math.max(0, Math.min(100, (snap.activeBoss.armor / snap.activeBoss.armorMax) * 100))
         : 0;
       this.bossHpFillEl.style.width = `${hpPct}%`;
       this.bossArmorFillEl.style.width = `${armorPct}%`;
-      this.bossNumsEl.textContent = `${snap.activeBoss.hp}/${snap.activeBoss.maxHp}${snap.activeBoss.armor > 0 ? ` +护盾${snap.activeBoss.armor}` : ''}`;
+      setText(this.bossNumsEl, `${snap.activeBoss.hp}/${snap.activeBoss.maxHp}${snap.activeBoss.armor > 0 ? ` +护盾${snap.activeBoss.armor}` : ''}`);
     } else {
       this.bossBarEl.style.display = 'none';
     }
 
     if (snap.towerMode) {
       this.modeBadgeEl.style.display = 'inline-flex';
-      this.modeBadgeEl.textContent = `🏰 生命 ${snap.towerLivesLeft}/${snap.towerLivesMax}`;
+      setText(this.modeBadgeEl, `🏰 生命 ${snap.towerLivesLeft}/${snap.towerLivesMax}`);
     } else if (snap.stackerMode) {
       this.modeBadgeEl.style.display = 'inline-flex';
-      this.modeBadgeEl.textContent = '📚 叠叠乐模式';
+      setText(this.modeBadgeEl, '📚 叠叠乐模式');
     } else if (this.deps.config.scene.snow) {
       this.modeBadgeEl.style.display = 'inline-flex';
-      this.modeBadgeEl.textContent = '❄️ 雪原温控 (火炬/向日葵解冻)';
+      setText(this.modeBadgeEl, '❄️ 雪原温控 (火炬/向日葵解冻)');
     } else {
       this.modeBadgeEl.style.display = 'none';
     }
 
-    this.speedBtn.textContent = `${snap.speed}x`;
+    setText(this.speedBtn, `${snap.speed}x`);
     this.speedBtn.classList.toggle('active', snap.speed > 1);
     this.autoBtn.classList.toggle('active', snap.autoCollect);
     const muted = audio.isMuted();
-    this.muteBtn.textContent = muted ? '静音' : '声音';
+    setText(this.muteBtn, muted ? '静音' : '声音');
     this.muteBtn.classList.toggle('muted', muted);
     if (this.diffPillEl) {
       const diffStr = String(snap.difficulty);
       if (this.diffPillEl.dataset.diff !== diffStr) {
         this.diffPillEl.dataset.diff = diffStr;
-        this.diffPillEl.textContent = formatDifficultyBadge(snap.difficulty);
+        setText(this.diffPillEl, formatDifficultyBadge(snap.difficulty));
       }
     }
 
@@ -622,29 +624,30 @@ export class BattleHud {
     this.waveHeadEl.style.right = `${Math.max(4, pct * 1.1)}px`;
 
     if (snap.izMode) {
-      this.waveTextEl.textContent = `大脑 ${snap.izBrainsLeft}/${snap.izBrainsTotal}`;
-      this.statsEl.textContent = `太阳 ${snap.sun} · 已吃 ${snap.izBrainsTotal - snap.izBrainsLeft}/${snap.izBrainsTotal}`;
+      setText(this.waveTextEl, `大脑 ${snap.izBrainsLeft}/${snap.izBrainsTotal}`);
+      setText(this.statsEl, `太阳 ${snap.sun} · 已吃 ${snap.izBrainsTotal - snap.izBrainsLeft}/${snap.izBrainsTotal}`);
     } else if (snap.vaseMode) {
-      this.waveTextEl.textContent = `🏺 剩余罐子 ${snap.vasesLeft}/${snap.vasesTotal}`;
-      this.statsEl.textContent = `已砸 ${snap.vasesTotal - snap.vasesLeft}/${snap.vasesTotal} · 击杀 ${snap.kills}`;
+      setText(this.waveTextEl, `🏺 剩余罐子 ${snap.vasesLeft}/${snap.vasesTotal}`);
+      setText(this.statsEl, `已砸 ${snap.vasesTotal - snap.vasesLeft}/${snap.vasesTotal} · 击杀 ${snap.kills}`);
     } else {
-      this.waveTextEl.textContent =
+      setText(this.waveTextEl,
         this.deps.config.mode === 'sandbox'
           ? `沙盒 · 击杀 ${snap.kills}`
           : snap.endlessRound > 0
             ? `第 ${snap.endlessRound} 轮 · 波次 ${snap.wave}/${snap.maxWaves}`
-            : `波次 ${snap.wave}/${snap.maxWaves}`;
-      this.statsEl.textContent = `击杀 ${snap.kills} · 融合 ${snap.fusions}`;
+            : `波次 ${snap.wave}/${snap.maxWaves}`,
+      );
+      setText(this.statsEl, `击杀 ${snap.kills} · 融合 ${snap.fusions}`);
     }
 
-    if (snap.finalWaveVisible) {
-      this.waveAlertEl.innerHTML = `<img src="assets/ui/finalwave.webp" alt="最后一波" />`;
-      this.waveAlertEl.style.display = 'flex';
-    } else if (snap.hugeWaveVisible) {
-      this.waveAlertEl.innerHTML = `<img src="assets/ui/hugewave.webp" alt="一大波僵尸正在接近" />`;
-      this.waveAlertEl.style.display = 'flex';
-    } else {
-      this.waveAlertEl.style.display = 'none';
+    const wave = snap.finalWaveVisible ? 'finalwave' : snap.hugeWaveVisible ? 'hugewave' : null;
+    this.waveAlertEl.style.display = wave ? 'flex' : 'none';
+    if (wave) {
+      const src = `assets/ui/${wave}.webp`;
+      if (this.waveAlertImg.getAttribute('src') !== src) {
+        this.waveAlertImg.src = src;
+        this.waveAlertImg.alt = wave === 'finalwave' ? '最后一波' : '一大波僵尸正在接近';
+      }
     }
   }
 
@@ -891,13 +894,10 @@ export class BattleHud {
       </div>
     `;
     bindHoverImages(this.modalHost);
-    const syncAudio = () => {
-      const bgm = Number(this.modalHost.querySelector<HTMLInputElement>('#pm-bgm')?.value ?? 55) / 100;
-      const sfx = Number(this.modalHost.querySelector<HTMLInputElement>('#pm-sfx')?.value ?? 85) / 100;
-      saveManager.update({ musicVolume: bgm, soundVolume: sfx });
-    };
-    this.modalHost.querySelector('#pm-bgm')?.addEventListener('input', syncAudio);
-    this.modalHost.querySelector('#pm-sfx')?.addEventListener('input', syncAudio);
+    for (const [id, field] of [['pm-bgm', 'musicVolume'], ['pm-sfx', 'soundVolume']] as const) {
+      const slider = this.modalHost.querySelector<HTMLInputElement>(`#${id}`)!;
+      slider.addEventListener('input', () => saveManager.update({ [field]: Number(slider.value) / 100 }));
+    }
     const pmDiffValEl = this.modalHost.querySelector<HTMLElement>('#pm-diff-val');
     const pmDiffDescEl = this.modalHost.querySelector<HTMLElement>('#pm-diff-desc');
     const pmDiffBtns = this.modalHost.querySelectorAll<HTMLButtonElement>('[data-pm-diff]');
@@ -1029,6 +1029,7 @@ export class BattleHud {
     this.maLiangPad?.destroy();
     this.maLiangPad = null;
     this.conveyorElMap.clear();
+    this.shell = null;
     this.host.innerHTML = '';
   }
 }

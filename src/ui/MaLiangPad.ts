@@ -208,7 +208,9 @@ export class MaLiangPad {
 
   updateInk(ink: number): void {
     const val = Math.max(0, Math.min(100, Math.round(ink)));
-    this.inkValEl.textContent = `${val}/100`;
+    const label = `${val}/100`;
+    if (this.inkValEl.textContent === label) return;
+    this.inkValEl.textContent = label;
     this.inkFillEl.style.width = `${val}%`;
   }
 

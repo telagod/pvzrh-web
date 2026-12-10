@@ -1,5 +1,5 @@
 import { Container, RenderLayer, Sprite } from 'pixi.js';
-import type { LoadedRig, RigNode } from '../types/game';
+import type { LoadedRig, RigData, RigNode } from '../types/game';
 
 export type RigPartGroup = 'armor1' | 'armor2' | 'head' | 'arm';
 
@@ -17,28 +17,42 @@ const ARMOR2_RE = /(?:^|_)(?:screendoor|paper|newspaper|shield|door|ladder|trash
 const HEAD_RE = /(?:head|jaw|hair|glasses|pupils|eyebrow|tooth|ear|nose|eye)/i;
 const ARM_RE = /(?:outerarm|rightarm|leftarm)/i;
 
-function classifyNodeGroups(nodeName: string): Set<RigPartGroup> {
-  const groups = new Set<RigPartGroup>();
+const GROUP_BITS: Record<RigPartGroup, number> = { armor1: 1, armor2: 2, head: 4, arm: 8 };
+const rigGroups = new WeakMap<RigData, Uint8Array>();
+
+function classifyNodeGroups(nodeName: string): number {
+  let groups = 0;
   // Damage variants share the equipment name, e.g. Zombie_paper_paper1_2 or Zombie_ladder_1_damage2.
   const part = nodeName.replace(/\s*\(\d+\)$/, '').replace(/(?:[ _]*(?:damage)?\d+)+$/i, '');
   if (ARMOR1_RE.test(part)) {
-    groups.add('armor1');
+    groups |= GROUP_BITS.armor1;
   }
   if (ARMOR2_RE.test(part) && !/(?:arm|hand)/i.test(part)) {
-    groups.add('armor2');
+    groups |= GROUP_BITS.armor2;
   }
   if (HEAD_RE.test(nodeName)) {
-    groups.add('head');
+    groups |= GROUP_BITS.head;
   }
   if (ARM_RE.test(nodeName)) {
-    groups.add('arm');
+    groups |= GROUP_BITS.arm;
+  }
+  return groups;
+}
+
+function getNodeGroups(data: RigData): Uint8Array {
+  let groups = rigGroups.get(data);
+  if (!groups) {
+    groups = Uint8Array.from(data.nodes, (n) =>
+      n.parent < 0 || n.name?.toLowerCase() === 'shadow' ? 0 : classifyNodeGroups(n.name || ''),
+    );
+    rigGroups.set(data, groups);
   }
   return groups;
 }
 
 /**
  * Instantiates a compiled Unity 2D skeletal rig in PixiJS 8 using a Transform
- * scene-graph hierarchy for bone matrices and a sortable `RenderLayer` for
+ * scene-graph hierarchy for bone matrices and a `RenderLayer` for
  * exact global `sortingOrder` interleaving across parent-child bones.
  */
 export class UnityRigInstance {
@@ -51,8 +65,8 @@ export class UnityRigInstance {
 
   private readonly baseTints: number[];
   private readonly isShadow: boolean[];
-  private readonly nodeGroups: Set<RigPartGroup>[];
-  private readonly hiddenGroups = new Set<RigPartGroup>();
+  private readonly nodeGroups: Uint8Array;
+  private hiddenGroups = 0;
   private readonly appliedSp: number[];
   private readonly appliedAl: number[];
   private shootCursor = 0;
@@ -68,7 +82,7 @@ export class UnityRigInstance {
     const [ax, ay] = rig.data.anchor ?? [0, 0];
     this.anchorContainer.position.set(-ax, -ay);
 
-    this.renderLayer = new RenderLayer({ sortableChildren: true });
+    this.renderLayer = new RenderLayer();
     this.container.addChild(this.anchorContainer);
     this.container.addChild(this.renderLayer);
 
@@ -78,7 +92,7 @@ export class UnityRigInstance {
     this.nodeSprites = new Array<Sprite | null>(count).fill(null);
     this.baseTints = new Array<number>(count).fill(0xffffff);
     this.isShadow = new Array<boolean>(count).fill(false);
-    this.nodeGroups = new Array<Set<RigPartGroup>>(count);
+    this.nodeGroups = getNodeGroups(rig.data);
     this.appliedSp = new Array<number>(count).fill(-2);
     this.appliedAl = new Array<number>(count).fill(-1);
 
@@ -102,7 +116,6 @@ export class UnityRigInstance {
       const nm = n.name || '';
       const shadowFlag = nm.toLowerCase() === 'shadow';
       this.isShadow[i] = shadowFlag;
-      this.nodeGroups[i] = n.parent < 0 || shadowFlag ? new Set() : classifyNodeGroups(nm);
 
       const baseTint = n.tint !== undefined ? n.tint : 0xffffff;
       this.baseTints[i] = baseTint;
@@ -121,6 +134,8 @@ export class UnityRigInstance {
         }
       }
     }
+    // Animation swaps textures and transforms. The authored drawing order is fixed.
+    this.renderLayer.sortRenderLayerChildren();
   }
 
   /** Updates a single bone transform and optional sprite swap / alpha for the current frame. */
@@ -149,16 +164,7 @@ export class UnityRigInstance {
     nc.rotation = -rot;
     nc.scale.set(sx * fyRot, sy);
 
-    let groupHidden = false;
-    if (this.hiddenGroups.size > 0) {
-      for (const g of this.nodeGroups[nid]) {
-        if (this.hiddenGroups.has(g)) {
-          groupHidden = true;
-          break;
-        }
-      }
-    }
-    nc.visible = Boolean(active) && !groupHidden;
+    nc.visible = Boolean(active) && (this.nodeGroups[nid] & this.hiddenGroups) === 0;
 
     if (this.nodeSprites[nid]) {
       this.applySpriteFrame(nid, spIdx, alpha);
@@ -170,25 +176,29 @@ export class UnityRigInstance {
     if (!sprite) {
       return;
     }
-    const n = this.rig.data.nodes[nid];
-    const ppu = this.rig.data.ppu || 100;
-    const spMeta = spIdx >= 0 ? this.rig.data.sprites[spIdx] : undefined;
-
-    if (!spMeta || !this.rig.spriteTextures[spIdx]) {
+    if (spIdx < 0) {
       sprite.visible = false;
       this.appliedSp[nid] = -2;
       return;
     }
-    sprite.visible = alpha > 0.01;
-
     if (this.appliedSp[nid] !== spIdx) {
+      const spMeta = this.rig.data.sprites[spIdx];
+      const texture = this.rig.spriteTextures[spIdx];
+      if (!spMeta || !texture) {
+        sprite.visible = false;
+        this.appliedSp[nid] = -2;
+        return;
+      }
+      const n = this.rig.data.nodes[nid];
+      const ppu = this.rig.data.ppu || 100;
       this.appliedSp[nid] = spIdx;
-      sprite.texture = this.rig.spriteTextures[spIdx];
+      sprite.texture = texture;
       sprite.anchor.set(spMeta.px, 1 - spMeta.py);
       const sx = (n.fx ? -1 : 1) * (ppu / spMeta.ppu);
       const sy = (n.fy ? -1 : 1) * (ppu / spMeta.ppu);
       sprite.scale.set(sx, sy);
     }
+    sprite.visible = alpha > 0.01;
 
     const effAlpha = this.isShadow[nid] ? alpha : alpha * this.visualAlpha;
     if (Math.abs(this.appliedAl[nid] - effAlpha) > 0.005) {
@@ -199,13 +209,10 @@ export class UnityRigInstance {
 
   /** Shows or hides structural bone groups (armor1, armor2, head, arm). */
   setPartGroupVisible(group: RigPartGroup, visible: boolean): void {
-    if (visible) {
-      this.hiddenGroups.delete(group);
-    } else {
-      this.hiddenGroups.add(group);
-    }
+    const mask = GROUP_BITS[group];
+    this.hiddenGroups = visible ? this.hiddenGroups & ~mask : this.hiddenGroups | mask;
     for (let i = 0; i < this.nodeGroups.length; i++) {
-      if (this.nodeGroups[i].has(group)) {
+      if (this.nodeGroups[i] & mask) {
         const nc = this.nodeContainers[i];
         if (nc && !visible) {
           nc.visible = false;

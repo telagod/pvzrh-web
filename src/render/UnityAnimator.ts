@@ -1,4 +1,4 @@
-import type { RigClip, RigTrack } from '../types/game';
+import type { RigClip, RigNode, RigTrack } from '../types/game';
 import type { UnityRigInstance } from './UnityRigInstance';
 
 interface EvalNodeState {
@@ -20,34 +20,60 @@ interface OverlayLayerState {
   loop: boolean;
 }
 
-function sampleNum(arr: number[], clip: RigClip, t: number, isAngle = false): number {
-  const n = arr.length;
-  if (n === 0) return 0;
-  if (n === 1) return arr[0];
-  const dur = clip.dur;
-  const f = dur > 0 ? Math.max(0, Math.min(1, t / dur)) * (n - 1) : 0;
-  const i0 = Math.floor(f);
-  const i1 = Math.min(n - 1, i0 + 1);
-  const a = f - i0;
-  const v0 = arr[i0];
-  const v1 = arr[i1];
-  if (isAngle) {
-    let diff = v1 - v0;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    return v0 + diff * a;
-  }
-  return v0 + (v1 - v0) * a;
+interface TrackGroup {
+  samples: number;
+  tracks: { node: number; track: RigTrack }[];
 }
 
-function sampleStep(arr: number[], clip: RigClip, t: number): number {
-  const n = arr.length;
-  if (n === 0) return 0;
-  if (n === 1) return arr[0];
-  const dur = clip.dur;
-  const f = dur > 0 ? Math.max(0, Math.min(1, t / dur)) * (n - 1) : 0;
-  const idx = Math.min(n - 1, Math.max(0, Math.round(f)));
-  return arr[idx];
+const tracksByClip = new WeakMap<RigClip, TrackGroup[]>();
+
+/** Channels with the same sample count share interpolation indices and weights. */
+function getTrackGroups(clip: RigClip): TrackGroup[] {
+  const cached = tracksByClip.get(clip);
+  if (cached) return cached;
+
+  const groups = new Map<number, Map<number, RigTrack>>();
+  for (const [id, track] of Object.entries(clip.tracks)) {
+    const node = Number(id);
+    for (const key of Object.keys(track) as (keyof RigTrack)[]) {
+      const values = track[key];
+      if (!values) continue;
+      const samples = values.length > 1 ? values.length : Math.max(1, clip.frames);
+      let nodes = groups.get(samples);
+      if (!nodes) {
+        nodes = new Map();
+        groups.set(samples, nodes);
+      }
+      let channels = nodes.get(node);
+      if (!channels) {
+        channels = {};
+        nodes.set(node, channels);
+      }
+      channels[key] = values;
+    }
+  }
+
+  const result = Array.from(groups, ([samples, nodes]) => ({
+    samples, tracks: Array.from(nodes, ([node, track]) => ({ node, track })),
+  }));
+  tracksByClip.set(clip, result);
+  return result;
+}
+
+function sampleNum(values: number[], first: number, next: number, weight: number): number {
+  if (values.length < 2) return values[0] ?? 0;
+  const start = values[first];
+  return start + (values[next] - start) * weight;
+}
+
+function sampleAngle(values: number[], first: number, next: number, weight: number): number {
+  if (values.length < 2) return values[0] ?? 0;
+  const start = values[first];
+  return start + wrapAngleDelta(values[next] - start) * weight;
+}
+
+function sampleStep(values: number[], nearest: number): number {
+  return values.length < 2 ? values[0] ?? 0 : values[nearest];
 }
 
 function wrapAngleDelta(delta: number): number {
@@ -66,7 +92,7 @@ function wrapAngleDelta(delta: number): number {
 export class UnityAnimator {
   readonly rig: UnityRigInstance;
   readonly clips: Record<string, RigClip>;
-  private readonly restStates: EvalNodeState[];
+  private readonly restStates: RigNode[];
   private readonly workStates: EvalNodeState[];
 
   baseClip: RigClip | null = null;
@@ -82,7 +108,8 @@ export class UnityAnimator {
   constructor(rig: UnityRigInstance, initialClip?: string) {
     this.rig = rig;
     this.clips = rig.rig.data.clips;
-    this.restStates = rig.rig.data.nodes.map((n) => ({
+    this.restStates = rig.rig.data.nodes;
+    this.workStates = this.restStates.map((n) => ({
       x: n.x,
       y: n.y,
       rot: n.rot,
@@ -93,7 +120,6 @@ export class UnityAnimator {
       al: n.al,
       fyRot: 1,
     }));
-    this.workStates = this.restStates.map((s) => ({ ...s }));
 
     if (initialClip && this.clips[initialClip.toLowerCase()]) {
       this.playBase(initialClip, true, Math.random() * 0.6);
@@ -273,43 +299,49 @@ export class UnityAnimator {
   }
 
   private applyClipTrack(clip: RigClip, tm: number, asAdditive: boolean): void {
-    for (const nidStr of Object.keys(clip.tracks)) {
-      const nid = Number(nidStr);
-      const st = this.workStates[nid];
-      const rest = this.restStates[nid];
-      if (!st || !rest) continue;
-      const tr: RigTrack = clip.tracks[nidStr];
+    const progress = clip.dur > 0 ? Math.max(0, Math.min(1, tm / clip.dur)) : 0;
+    for (const { samples, tracks } of getTrackGroups(clip)) {
+      const frame = progress * (samples - 1);
+      const first = Math.floor(frame);
+      const next = Math.min(samples - 1, first + 1);
+      const weight = frame - first;
+      const nearest = Math.round(frame);
+      for (const { node: nid, track: tr } of tracks) {
+        const st = this.workStates[nid];
+        const rest = this.restStates[nid];
+        if (!st || !rest) continue;
 
-      if (asAdditive) {
-        if (nid !== 0) {
-          if (tr.x) st.x += sampleNum(tr.x, clip, tm) - rest.x;
-          if (tr.y) st.y += sampleNum(tr.y, clip, tm) - rest.y;
+        if (asAdditive) {
+          if (nid !== 0) {
+            if (tr.x) st.x += sampleNum(tr.x, first, next, weight) - rest.x;
+            if (tr.y) st.y += sampleNum(tr.y, first, next, weight) - rest.y;
+          }
+          if (tr.rot) {
+            st.rot += wrapAngleDelta(sampleAngle(tr.rot, first, next, weight) - rest.rot);
+          }
+          if (tr.sx) {
+            const v = sampleNum(tr.sx, first, next, weight);
+            st.sx *= Math.abs(rest.sx) > 1e-5 ? v / rest.sx : v;
+          }
+          if (tr.sy) {
+            const v = sampleNum(tr.sy, first, next, weight);
+            st.sy *= Math.abs(rest.sy) > 1e-5 ? v / rest.sy : v;
+          }
+        } else {
+          if (nid !== 0) {
+            if (tr.x) st.x = sampleNum(tr.x, first, next, weight);
+            if (tr.y) st.y = sampleNum(tr.y, first, next, weight);
+          }
+          if (tr.rot) st.rot = sampleAngle(tr.rot, first, next, weight);
+          if (tr.sx) st.sx = sampleNum(tr.sx, first, next, weight);
+          if (tr.sy) st.sy = sampleNum(tr.sy, first, next, weight);
         }
-        if (tr.rot) {
-          st.rot += wrapAngleDelta(sampleNum(tr.rot, clip, tm, true) - rest.rot);
-        }
-        if (tr.sx) {
-          const v = sampleNum(tr.sx, clip, tm);
-          st.sx *= Math.abs(rest.sx) > 1e-5 ? v / rest.sx : v;
-        }
-        if (tr.sy) {
-          const v = sampleNum(tr.sy, clip, tm);
-          st.sy *= Math.abs(rest.sy) > 1e-5 ? v / rest.sy : v;
-        }
-      } else {
-        if (nid !== 0) {
-          if (tr.x) st.x = sampleNum(tr.x, clip, tm);
-          if (tr.y) st.y = sampleNum(tr.y, clip, tm);
-        }
-        if (tr.rot) st.rot = sampleNum(tr.rot, clip, tm, true);
-        if (tr.sx) st.sx = sampleNum(tr.sx, clip, tm);
-        if (tr.sy) st.sy = sampleNum(tr.sy, clip, tm);
+
+        if (tr.a) st.a = sampleStep(tr.a, nearest);
+        if (tr.sp) st.sp = sampleStep(tr.sp, nearest);
+        if (tr.al) st.al = sampleNum(tr.al, first, next, weight);
+        if (tr.fyRot) st.fyRot = sampleStep(tr.fyRot, nearest);
       }
-
-      if (tr.a) st.a = sampleStep(tr.a, clip, tm);
-      if (tr.sp) st.sp = sampleStep(tr.sp, clip, tm);
-      if (tr.al) st.al = sampleNum(tr.al, clip, tm);
-      if (tr.fyRot) st.fyRot = sampleStep(tr.fyRot, clip, tm);
     }
   }
 
@@ -326,7 +358,7 @@ export class UnityAnimator {
       w.a = r.a;
       w.sp = r.sp;
       w.al = r.al;
-      w.fyRot = r.fyRot;
+      w.fyRot = 1;
     }
     if (this.baseClip) {
       this.applyClipTrack(this.baseClip, this.baseTime, false);
