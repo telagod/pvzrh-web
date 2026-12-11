@@ -130,7 +130,7 @@ export function getStarryAdventureChapters(difficulty: number): StarryChapterSpe
       sceneId: 0,
       mainZombies: [
         [0, 2],
-        [0, 2, 1],
+        [0, 2],
         [0, 2, 3, 4],
         [0, 2, 3, 4, 5],
         [0, 2, 3, 4, 7, 8],
@@ -175,7 +175,7 @@ export function getStarryAdventureChapters(difficulty: number): StarryChapterSpe
       mainZombies: [
         [0, 2, 17],
         [0, 2, 4, 17, 19],
-        [0, 2, 4, 17, 19, 1],
+        [0, 2, 4, 17, 19],
         [0, 2, 4, 17, 19, 20],
         [0, 2, 4, 7, 17, 19, 25],
         [0, 2, 4, 7, 17, 19, 20, 35],

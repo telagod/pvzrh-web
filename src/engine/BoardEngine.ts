@@ -78,6 +78,7 @@ interface PlantInstance {
   burstLeft: number;
   burstTimer: number;
   burstTargetAngle: number;
+  shotsFired: number;
   frost: number;
   frozenTimer: number;
   specialTimer: number;
@@ -122,6 +123,7 @@ interface ZombieInstance {
   dieTimer: number;
   biteTimer: number;
   jackTimer: number;
+  speedJitter: number;
   wpIdx?: number;
   isPreviewOnly: boolean;
   previewWanderDir: number;
@@ -155,6 +157,7 @@ interface BulletInstance {
   butterDur: number;
   knockbackPx: number;
   hypnoOnHit: boolean;
+  sunDropAmount?: number;
   fromHypnoZombie?: boolean;
   hitIds: Set<number>;
   sprite: Sprite;
@@ -300,7 +303,7 @@ export class BoardEngine {
   private waveSpawnCooldown = 0;
   private currentWaveIsHuge = false;
   private pendingZombieSpawns = 0;
-  private skySunTimer = 6.5;
+  private skySunTimer = 5.5;
   private totalSpawnedZombies = 0;
   private kills = 0;
   private fusions = 0;
@@ -468,6 +471,14 @@ export class BoardEngine {
         .map((v) => v.zombieId)
         .filter((id): id is number => id !== undefined) ?? []),
     ]);
+    if (
+      this.config.mode !== 'iz' &&
+      this.config.mode !== 'vasebreaker' &&
+      this.config.mode !== 'tower' &&
+      assets.getZombie(1)
+    ) {
+      preloadZombies.add(1);
+    }
     const visiblePortraitPlantIds = !skipSeedChooser
       ? Array.from(
           new Set<number>([
@@ -763,6 +774,7 @@ export class BoardEngine {
         dieTimer: 0,
         biteTimer: 0,
         jackTimer: 0,
+        speedJitter: 1,
         isPreviewOnly: true,
         previewWanderDir: Math.random() > 0.5 ? 1 : -1,
         rig,
@@ -1335,13 +1347,8 @@ export class BoardEngine {
     const maxHp = Math.round(zDef.hp * hpScale);
     const leaderExtra =
       this.config.mode !== 'iz' && beh.isLeader && this.config.modifiers?.extraLeaderShield ? 500 : 0;
-    const a1Max =
-      Math.round(zDef.a1 * armorScale) +
-      (this.config.mode !== 'iz' && beh.isLeader && zDef.a1 === 0 ? 100 : 0) +
-      leaderExtra;
-    const a2Max =
-      Math.round(zDef.a2 * armorScale) +
-      (this.config.mode !== 'iz' && beh.isLeader && zDef.a2 === 0 ? 250 : 0);
+    const a1Max = Math.round(zDef.a1 * armorScale) + leaderExtra;
+    const a2Max = Math.round(zDef.a2 * armorScale);
 
     const zInst: ZombieInstance = {
       uid: this.nextUid++,
@@ -1369,6 +1376,7 @@ export class BoardEngine {
       dieTimer: 0,
       biteTimer: 0,
       jackTimer: beh.explodeTimer,
+      speedJitter: this.config.mode === 'iz' ? 1 : 0.92 + Math.random() * 0.16,
       wpIdx: predecessor?.wpIdx ?? (wps && wps.length >= 2 ? 1 : undefined),
       isPreviewOnly: false,
       previewWanderDir: 1,
@@ -1983,7 +1991,7 @@ export class BoardEngine {
       hp: resolvedHp,
       maxHp: resolvedHp,
       atkTimer: beh.kind === 'shooter' || beh.kind === 'shooter_producer' ? 0.35 : beh.attackInterval * 0.4,
-      prodTimer: beh.produceInterval * 0.35,
+      prodTimer: Math.min(beh.produceInterval * 0.35, 4.5 + Math.random() * 2.5),
       armTimer: beh.kind === 'mine' ? 8.5 : beh.kind === 'gravebuster' ? 3.2 : 0,
       armed: beh.kind !== 'mine',
       chewTimer: 0,
@@ -1991,6 +1999,7 @@ export class BoardEngine {
       burstLeft: 0,
       burstTimer: 0,
       burstTargetAngle: 0,
+      shotsFired: 0,
       frost: 0,
       frozenTimer: 0,
       specialTimer: beh.kind === 'magnet' ? 2.5 : 4.0,
@@ -2211,7 +2220,7 @@ export class BoardEngine {
     if (!this.config.scene.night && !this.config.conveyorMode && this.config.mode !== 'iz') {
       this.skySunTimer -= dt;
       if (this.skySunTimer <= 0) {
-        this.skySunTimer = 8.5 + Math.random() * 4.0;
+        this.skySunTimer = 7.0 + Math.random() * 1.5;
         const sx = BOARD_X + 45 + Math.random() * (this.cellW * (this.cols - 1));
         const ty = 175 + Math.random() * 340;
         void this.spawnSun(sx, -25, ty, 25, 'sky');
@@ -2332,6 +2341,28 @@ export class BoardEngine {
     }
   }
 
+  private isHostileTargetable(z: ZombieInstance): boolean {
+    return !z.removed && !z.dying && !z.hypnotized && !z.headDropped;
+  }
+
+  private getZombieWavePoints(zombieId: number): number {
+    return Math.max(1, assets.getZombie(zombieId)?.tier ?? 1);
+  }
+
+  private getZombieSpawnWeight(zombieId: number): number {
+    const tier = this.getZombieWavePoints(zombieId);
+    if (tier <= 1) return 4000;
+    if (tier === 2) {
+      if (zombieId === 2 || zombieId === 12 || zombieId === 55) return 3200;
+      if (zombieId === 5) return 1200;
+      return 2000;
+    }
+    if (tier === 3) return 2000;
+    if (tier === 4) return 2600;
+    if (tier <= 6) return 1800;
+    return 1400;
+  }
+
   private updateWaves(dt: number): void {
     if (this.config.mode === 'sandbox' || this.config.mode === 'iz') {
       return;
@@ -2350,15 +2381,12 @@ export class BoardEngine {
       this.waveSpawnCooldown -= dt;
       if (this.waveSpawnCooldown <= 0) {
         const zId = this.pickZombieForWave(this.waveBudgetRemaining);
-        const costVal = Math.max(50, assets.getZombie(zId)?.val ?? 50);
-        this.waveBudgetRemaining -= costVal;
-        if (this.waveBudgetRemaining < 50) {
-          this.waveBudgetRemaining = 0;
-        }
+        const costPts = this.getZombieWavePoints(zId);
+        this.waveBudgetRemaining = Math.max(0, this.waveBudgetRemaining - costPts);
         void this.spawnZombieAt(zId);
         this.waveSpawnCooldown = this.currentWaveIsHuge
-          ? 0.55 + Math.random() * 0.45
-          : 1.2 + Math.random() * 0.9;
+          ? 0.65 + Math.random() * 0.55
+          : 1.3 + Math.random() * 0.9;
       }
     }
 
@@ -2427,33 +2455,49 @@ export class BoardEngine {
       const roundScale = this.config.endless ? 1 + (this.endlessRound - 1) * 0.4 : 1;
       const totalWaveNum = (this.endlessRound - 1) * maxWaves + this.currentWave;
       this.currentWaveIsHuge = isHuge;
-      const isLv1 = this.config.adventureIndex === 1;
+      const isLv1 = this.config.adventureIndex === 1 || this.config.levelKey === 'star-main-1-1';
 
-      if (totalWaveNum === 1 && !isHuge) {
-        this.waveBudgetRemaining = this.config.difficulty >= 4 ? 75 : 50;
+      if (isLv1) {
+        if (totalWaveNum === 1 && !isHuge) {
+          this.waveBudgetRemaining = 1;
+        } else if (totalWaveNum === 2 && !isHuge) {
+          this.waveBudgetRemaining = this.config.difficulty >= 4 ? 2 : 1;
+        } else {
+          const raw = Math.max(1, Math.round(totalWaveNum * 0.75 * diffMult));
+          this.waveBudgetRemaining = Math.round(raw * (isHuge ? 1.8 : 1));
+        }
+      } else if (totalWaveNum === 1 && !isHuge) {
+        this.waveBudgetRemaining = this.config.difficulty >= 4 ? 2 : 1;
       } else if (totalWaveNum === 2 && !isHuge) {
-        this.waveBudgetRemaining = Math.round((isLv1 ? 50 : 75) * diffMult);
+        this.waveBudgetRemaining = Math.max(1, Math.round(2 * diffMult * roundScale));
       } else {
-        const rawBase = isLv1
-          ? Math.round((totalWaveNum === 3 ? 100 : 120) * diffMult)
-          : Math.round((30 + totalWaveNum * 32 + Math.max(0, totalWaveNum - 5) * 14) * diffMult * roundScale);
-        this.waveBudgetRemaining = Math.round(rawBase * (isHuge ? (isLv1 ? 1.85 : 2.1) : 1));
+        const raw = Math.max(
+          1,
+          Math.round((totalWaveNum * 1.15 + Math.max(0, totalWaveNum - 10) * 0.35) * diffMult * roundScale),
+        );
+        this.waveBudgetRemaining = Math.round(raw * (isHuge ? 1.9 : 1));
       }
 
       if (isFinal) {
         this.waveTimer = 32;
       } else if (this.config.nextWaveInterval) {
         this.waveTimer = Math.max(
-          12,
+          14,
           Math.min(35, this.config.nextWaveInterval - Math.max(0, this.config.difficulty - 2) * 1.5),
         );
       } else {
-        this.waveTimer = Math.max(16, 25 - Math.max(0, this.config.difficulty - 2) * 2);
+        this.waveTimer = Math.max(20, 29 - Math.max(0, this.config.difficulty - 2) * 2);
       }
 
       this.waveSpawnCooldown = 0;
-      if (isHuge && this.config.allowedZombies.includes(1)) {
-        this.waveBudgetRemaining = Math.max(0, this.waveBudgetRemaining - 50);
+      if (
+        isHuge &&
+        this.config.mode !== 'tower' &&
+        assets.getZombie(1) &&
+        (this.config.allowedZombies.length === 0 ||
+          !this.config.allowedZombies.every((id) => getZombieBehavior(id).aquatic))
+      ) {
+        this.waveBudgetRemaining = Math.max(1, this.waveBudgetRemaining - 1);
         this.waveSpawnCooldown = 0.7;
         void this.spawnZombieAt(1);
       }
@@ -2478,12 +2522,11 @@ export class BoardEngine {
           const b = getZombieBehavior(id);
           return b.isLeader || b.isBoss;
         });
-        const bossId =
-          bossCandidates.length > 0
-            ? bossCandidates[Math.floor(Math.random() * bossCandidates.length)]
-            : 43;
-        void this.spawnZombieAt(bossId);
-        audio.playSfx('Siren', 0.85, 400);
+        if (bossCandidates.length > 0) {
+          const bossId = bossCandidates[Math.floor(Math.random() * bossCandidates.length)];
+          void this.spawnZombieAt(bossId);
+          audio.playSfx('Siren', 0.85, 400);
+        }
       }
 
       // Official Difficulty 5 (炼狱): >= 4-flag levels spawn final-wave elite reinforcements
@@ -2501,7 +2544,9 @@ export class BoardEngine {
   }
 
   private pickZombieForWave(budgetLeft?: number): number {
-    const pool = this.config.allowedZombies.length > 0 ? this.config.allowedZombies : [0, 2, 4];
+    const rawPool = this.config.allowedZombies.length > 0 ? this.config.allowedZombies : [0, 2, 4];
+    const nonFlag = rawPool.filter((id) => id !== 1);
+    const pool = nonFlag.length > 0 ? nonFlag : rawPool;
     const totalWaveNum = (this.endlessRound - 1) * Math.max(1, this.config.maxWaves) + this.currentWave;
     const progress = this.currentWave / Math.max(1, this.config.maxWaves);
     const maxTier =
@@ -2509,23 +2554,27 @@ export class BoardEngine {
         ? 1
         : totalWaveNum === 2
           ? 2
-          : Math.min(10, Math.max(2, Math.ceil(progress * 10) + (this.config.difficulty >= 4 ? 1 : 0)));
+          : totalWaveNum === 3
+            ? this.config.difficulty >= 4
+              ? 4
+              : 3
+            : Math.min(15, Math.max(2, Math.ceil(progress * 10) + (this.config.difficulty >= 4 ? 1 : 0)));
 
-    let eligible = pool.filter((id) => (assets.getZombie(id)?.tier ?? 1) <= maxTier);
+    let eligible = pool.filter((id) => this.getZombieWavePoints(id) <= maxTier);
     if (eligible.length === 0) {
-      const minTier = Math.min(...pool.map((id) => assets.getZombie(id)?.tier ?? 1));
-      eligible = pool.filter((id) => (assets.getZombie(id)?.tier ?? 1) === minTier);
+      const minTier = Math.min(...pool.map((id) => this.getZombieWavePoints(id)));
+      eligible = pool.filter((id) => this.getZombieWavePoints(id) === minTier);
     }
 
     if (budgetLeft !== undefined) {
-      const affordable = eligible.filter((id) => Math.max(50, assets.getZombie(id)?.val ?? 50) <= budgetLeft);
+      const affordable = eligible.filter((id) => this.getZombieWavePoints(id) <= budgetLeft);
       if (affordable.length > 0) {
         eligible = affordable;
       } else {
         let cheapestId = eligible[0];
         let cheapestCost = Infinity;
         for (const id of eligible) {
-          const c = Math.max(50, assets.getZombie(id)?.val ?? 50);
+          const c = this.getZombieWavePoints(id);
           if (c < cheapestCost) {
             cheapestCost = c;
             cheapestId = id;
@@ -2535,7 +2584,16 @@ export class BoardEngine {
       }
     }
 
-    return eligible[Math.floor(Math.random() * eligible.length)];
+    let totalWeight = 0;
+    for (const id of eligible) {
+      totalWeight += this.getZombieSpawnWeight(id);
+    }
+    let roll = Math.random() * totalWeight;
+    for (const id of eligible) {
+      roll -= this.getZombieSpawnWeight(id);
+      if (roll <= 0) return id;
+    }
+    return eligible[eligible.length - 1];
   }
 
   private emitFadingBeam(x1: number, y1: number, x2: number, y2: number, color: number, width = 7): void {
@@ -2669,9 +2727,7 @@ export class BoardEngine {
           const maxRange = 3.5 * this.cellW;
           const tgt = this.zombies.find(
             (z) =>
-              !z.removed &&
-              !z.dying &&
-              !z.hypnotized &&
+              this.isHostileTargetable(z) &&
               Math.hypot(z.x - p.x, z.y - p.y) <= maxRange &&
               ((z.a2Hp > 0 && z.beh.armor2Type === 'door') ||
                 (z.a1Hp > 0 && (z.beh.armor1Type === 'bucket' || z.beh.armor1Type === 'metal'))),
@@ -2701,7 +2757,7 @@ export class BoardEngine {
           const kind = p.beh.isUltimateSpecial;
           if (kind === 'star_rain') {
             p.specialTimer = 4.2;
-            const hostiles = this.zombies.filter((z) => !z.removed && !z.dying && !z.hypnotized);
+            const hostiles = this.zombies.filter((z) => this.isHostileTargetable(z));
             for (let k = 0; k < Math.min(6, hostiles.length); k++) {
               const tgt = hostiles[k];
               const dx = tgt.x - p.x;
@@ -2720,11 +2776,11 @@ export class BoardEngine {
             }
           } else if (kind === 'solar_beam') {
             p.specialTimer = 5.5;
-            const hasRowEnemy = this.zombies.some((z) => !z.removed && !z.dying && !z.hypnotized && z.row === p.row);
+            const hasRowEnemy = this.zombies.some((z) => this.isHostileTargetable(z) && z.row === p.row);
             if (hasRowEnemy) {
               this.emitFadingBeam(p.x + 20, p.y - 38, WORLD_W - 20, p.y - 38, 0xfde047, 12);
               for (const z of this.zombies) {
-                if (!z.removed && !z.dying && !z.hypnotized && z.row === p.row && z.x >= p.x - 10) {
+                if (this.isHostileTargetable(z) && z.row === p.row && z.x >= p.x - 10) {
                   this.damageZombie(z, this.computePlantDamage(180, z.x, z.y), { ignoreShield: true });
                 }
               }
@@ -2736,9 +2792,7 @@ export class BoardEngine {
             p.specialTimer = 6.0;
             const tgt = this.zombies.find(
               (z) =>
-                !z.removed &&
-                !z.dying &&
-                !z.hypnotized &&
+                this.isHostileTargetable(z) &&
                 !z.beh.isBoss &&
                 !z.beh.isLeader &&
                 Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 2.6,
@@ -2752,13 +2806,13 @@ export class BoardEngine {
           } else if (kind === 'cherry_god') {
             p.specialTimer = 3.2;
             const near = this.zombies.some(
-              (z) => !z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.9,
+              (z) => this.isHostileTargetable(z) && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.9,
             );
             if (near) {
               this.particleSys.emitExplosion(p.x, p.y - 26, this.cellW * 1.9, 'fire');
               audio.playSfx('CherryBomb', 0.72, 180);
               for (const z of this.zombies) {
-                if (!z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.9) {
+                if (this.isHostileTargetable(z) && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.9) {
                   this.damageZombie(z, this.computePlantDamage(260, z.x, z.y), { ignoreShield: true });
                 }
               }
@@ -2768,7 +2822,7 @@ export class BoardEngine {
           } else if (kind === 'frost_fume') {
             p.specialTimer = 4.5;
             const targets = this.zombies.filter(
-              (z) => !z.removed && !z.dying && !z.hypnotized && z.row === p.row && z.x >= p.x - 10,
+              (z) => this.isHostileTargetable(z) && z.row === p.row && z.x >= p.x - 10,
             );
             if (targets.length > 0) {
               this.emitFadingBeam(p.x + 24, p.y - 32, Math.min(WORLD_W - 20, p.x + 5 * this.cellW), p.y - 32, 0x38bdf8, 18);
@@ -2790,14 +2844,14 @@ export class BoardEngine {
               }
             }
             for (const z of this.zombies) {
-              if (!z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.3) {
+              if (this.isHostileTargetable(z) && Math.hypot(z.x - p.x, z.y - p.y) <= this.cellW * 1.3) {
                 this.damageZombie(z, this.computePlantDamage(100, z.x, z.y), { ignoreShield: true });
               }
             }
           } else if (kind === 'laser') {
             p.specialTimer = 2.8;
             const targets = this.zombies.filter(
-              (z) => !z.removed && !z.dying && !z.hypnotized && z.row === p.row && z.x >= p.x - 10,
+              (z) => this.isHostileTargetable(z) && z.row === p.row && z.x >= p.x - 10,
             );
             if (targets.length > 0) {
               this.emitFadingBeam(p.x + 26, p.y - 40, WORLD_W - 20, p.y - 40, 0x22d3ee, 9);
@@ -2856,7 +2910,7 @@ export class BoardEngine {
           p.chewTimer = Math.max(0, p.chewTimer - plantDt);
         } else {
           const hit = this.zombies.find(
-            (z) => !z.removed && !z.dying && !z.hypnotized && z.row === p.row && z.x >= p.x - 10 && z.x <= p.x + 88,
+            (z) => this.isHostileTargetable(z) && z.row === p.row && z.x >= p.x - 10 && z.x <= p.x + 88,
           );
           if (hit) {
             audio.playSfx('BigChomp', 0.95, 100);
@@ -2880,7 +2934,7 @@ export class BoardEngine {
           const atkSpd = this.config.modifiers?.plantAtkSpeedMult ?? 1;
           p.atkTimer = p.beh.attackInterval / Math.max(0.2, atkSpd);
           for (const z of this.zombies) {
-            if (!z.removed && !z.dying && !z.hypnotized && !z.beh.flying && z.row === p.row && Math.abs(z.x - p.x) < 42) {
+            if (this.isHostileTargetable(z) && !z.beh.flying && z.row === p.row && Math.abs(z.x - p.x) < 42) {
               this.damageZombie(z, this.computePlantDamage(p.beh.damage, z.x, z.y), { ignoreShield: true });
             }
           }
@@ -2934,7 +2988,7 @@ export class BoardEngine {
     const maxDist = p.beh.rangeCols * this.cellW;
     const isTower = this.config.mode === 'tower';
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized) continue;
+      if (!this.isHostileTargetable(z)) continue;
       if (isTower) {
         if (Math.hypot(z.x - p.x, z.y - p.y) <= Math.max(maxDist, this.cellW * 3.8)) return true;
         continue;
@@ -3098,6 +3152,14 @@ export class BoardEngine {
     }
     this.projectileLayer.addChild(sprite);
 
+    let sunDropAmount: number | undefined;
+    if (p.plantId === 1000) {
+      p.shotsFired++;
+      if (p.shotsFired % 3 === 0) {
+        sunDropAmount = 5;
+      }
+    }
+
     const b: BulletInstance = {
       x: params.sx,
       y: params.sy,
@@ -3124,6 +3186,7 @@ export class BoardEngine {
       butterDur,
       knockbackPx: p.beh.knockbackPx,
       hypnoOnHit: p.beh.hypnoOnHit,
+      sunDropAmount,
       hitIds: new Set<number>(),
       sprite,
       life: params.lifeMax ?? 4.5,
@@ -3135,7 +3198,7 @@ export class BoardEngine {
     const rowBuckets: ZombieInstance[][] = Array.from({ length: this.rows }, () => []);
     const allHostiles: ZombieInstance[] = [];
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized) continue;
+      if (!this.isHostileTargetable(z)) continue;
       allHostiles.push(z);
       if (z.row >= 0 && z.row < this.rows) {
         rowBuckets[z.row].push(z);
@@ -3270,6 +3333,10 @@ export class BoardEngine {
       });
     }
 
+    if (b.sunDropAmount && targetList.length > 0) {
+      void this.spawnSun(targetList[0].x, targetList[0].y - 30, targetList[0].y + 6, b.sunDropAmount);
+    }
+
     if (b.splashRadius > 0) {
       const spDmg = Math.max(10, Math.round(b.damage * b.splashRatio));
       for (const z of allHostiles) {
@@ -3368,7 +3435,7 @@ export class BoardEngine {
       z.hp -= rem;
       if (z.hp <= 0) {
         this.killZombie(z);
-      } else if (z.hp <= z.maxHp * 0.35 && !z.headDropped) {
+      } else if (z.beh.hasCriticalHp && z.hp < z.maxHp / 3 && !z.headDropped) {
         z.headDropped = true;
         z.rig?.setPartGroupVisible('head', false);
         this.particleSys.emitArmorDrop(z.x, z.y, 0x84a98c);
@@ -3453,11 +3520,19 @@ export class BoardEngine {
         continue;
       }
 
+      if (z.headDropped) {
+        z.hp -= Math.max(50, z.maxHp / 5.4) * dt;
+        if (z.hp <= 0) {
+          this.killZombie(z);
+          continue;
+        }
+      }
+
       // Draw crisp small HP bar above damaged zombies
       this.redrawZombieHpBar(z);
 
       // Jack-in-the-box explosion timer
-      if (z.jackTimer > 0 && !z.hypnotized) {
+      if (z.jackTimer > 0 && !z.hypnotized && !z.headDropped) {
         z.jackTimer -= dt;
         if (z.jackTimer <= 0) {
           this.particleSys.emitExplosion(z.x, z.y - 30, 145, 'fire');
@@ -3476,9 +3551,11 @@ export class BoardEngine {
 
       if (z.hypnotized) {
         // Hypnotized zombie marches right and fights hostile zombies in row
-        const enemy = this.zombies.find(
-          (o) => !o.removed && !o.dying && !o.hypnotized && o.row === z.row && Math.abs(o.x - z.x) < 42,
-        );
+        const enemy = z.headDropped
+          ? undefined
+          : this.zombies.find(
+              (o) => this.isHostileTargetable(o) && o.row === z.row && Math.abs(o.x - z.x) < 42,
+            );
         if (enemy) {
           z.animator?.playBase('attack', true);
           z.biteTimer -= dt;
@@ -3488,8 +3565,24 @@ export class BoardEngine {
             this.damageZombie(z, 25, { ignoreShield: true });
           }
         } else {
-          z.animator?.playBase('walk', true);
-          z.x += z.beh.speedPxPerSec * this.config.zombieSpeedMult * speedScale * dt;
+          const baseSpeed =
+            z.beh.canVault && z.hasVaulted
+              ? (z.beh.vaultedSpeedPxPerSec ?? 8.5)
+              : z.beh.speedPxPerSec;
+          const walkClip =
+            z.beh.canVault && z.hasVaulted && z.animator?.hasClip('walk2')
+              ? 'walk2'
+              : z.headDropped && z.animator?.hasClip('losewalk')
+                ? 'losewalk'
+                : 'walk';
+          z.animator?.playBase(walkClip, true);
+          z.x +=
+            baseSpeed *
+            this.config.zombieSpeedMult *
+            z.speedJitter *
+            speedScale *
+            (z.enraged ? 2.35 : 1) *
+            dt;
           z.container.position.set(z.x, z.y);
           if (z.x > WORLD_W + 40) {
             z.removed = true;
@@ -3528,7 +3621,7 @@ export class BoardEngine {
               : 'attack';
         z.animator?.playBase(atkClip, true);
 
-        const biteAmt = z.beh.biteDps * dt;
+        const biteAmt = z.beh.biteDps * (z.enraged ? 1.5 : 1) * dt;
         targetPlant.hp -= biteAmt;
         targetPlant.flashTimer = 0.08;
 
@@ -3564,7 +3657,7 @@ export class BoardEngine {
         if (targetPlant.hp <= 0) {
           this.removePlantKilledByZombie(targetPlant);
         }
-      } else if (this.config.mode === 'iz' && z.x <= BOARD_X - 6) {
+      } else if (this.config.mode === 'iz' && !z.headDropped && z.x <= BOARD_X - 6) {
         const brain = this.izBrains[z.row];
         if (brain && !brain.eaten) {
           const eatClip = z.animator?.hasClip('attack') ? 'attack' : 'eat';
@@ -3594,16 +3687,28 @@ export class BoardEngine {
         const walkClip =
           z.beh.flying && z.animator?.hasClip('fly')
             ? 'fly'
-            : z.enraged && z.animator?.hasClip('walk2')
+            : z.beh.canVault && z.hasVaulted && z.animator?.hasClip('walk2')
               ? 'walk2'
-              : z.headDropped && z.animator?.hasClip('losewalk')
-                ? 'losewalk'
-                : 'walk';
+              : z.enraged && z.animator?.hasClip('walk2')
+                ? 'walk2'
+                : z.headDropped && z.animator?.hasClip('losewalk')
+                  ? 'losewalk'
+                  : 'walk';
         z.animator?.playBase(walkClip, true);
         const zSpdMult = this.config.modifiers?.zombieSpeedBonusMult ?? 1;
         const diffSpdMult = getDifficultyInfo(this.config.difficulty).speedMult;
+        const baseSpeed =
+          z.beh.canVault && z.hasVaulted
+            ? (z.beh.vaultedSpeedPxPerSec ?? 8.5)
+            : z.beh.speedPxPerSec;
         const spd =
-          z.beh.speedPxPerSec * this.config.zombieSpeedMult * zSpdMult * diffSpdMult * speedScale * (z.enraged ? 2.2 : 1);
+          baseSpeed *
+          this.config.zombieSpeedMult *
+          zSpdMult *
+          diffSpdMult *
+          z.speedJitter *
+          speedScale *
+          (z.enraged ? 2.35 : 1);
         if (tgt) {
           const tx = this.colCenterX(tgt.col);
           const ty = this.rowGroundY(tgt.row);
@@ -3628,14 +3733,16 @@ export class BoardEngine {
           z.container.zIndex = z.y + 2;
         }
         if (!tgt || z.wpIdx >= wps.length) {
-          this.towerLivesLeft = Math.max(0, this.towerLivesLeft - (z.beh.isBoss || z.beh.isLeader ? 3 : 1));
-          audio.playSfx('Buzzer', 0.85, 80);
+          if (!z.headDropped) {
+            this.towerLivesLeft = Math.max(0, this.towerLivesLeft - (z.beh.isBoss || z.beh.isLeader ? 3 : 1));
+            audio.playSfx('Buzzer', 0.85, 80);
+          }
           z.removed = true;
           z.rig?.destroy();
           z.container.destroy({ children: true });
           this.zombies.splice(i, 1);
           this.emitHud();
-          if (this.towerLivesLeft <= 0) {
+          if (!z.headDropped && this.towerLivesLeft <= 0) {
             this.finishBattle(false);
             return;
           }
@@ -3645,23 +3752,35 @@ export class BoardEngine {
         const walkClip =
           z.beh.flying && z.animator?.hasClip('fly')
             ? 'fly'
-            : z.enraged && z.animator?.hasClip('walk2')
+            : z.beh.canVault && z.hasVaulted && z.animator?.hasClip('walk2')
               ? 'walk2'
-              : isWater && z.animator?.hasClip('swim')
-                ? 'swim'
-                : z.headDropped && z.animator?.hasClip('losewalk')
-                  ? 'losewalk'
-                  : 'walk';
+              : z.enraged && z.animator?.hasClip('walk2')
+                ? 'walk2'
+                : isWater && z.animator?.hasClip('swim')
+                  ? 'swim'
+                  : z.headDropped && z.animator?.hasClip('losewalk')
+                    ? 'losewalk'
+                    : 'walk';
         z.animator?.playBase(walkClip, true);
         const zSpdMult = this.config.modifiers?.zombieSpeedBonusMult ?? 1;
         const diffSpdMult = this.config.mode === 'iz' ? 1 : getDifficultyInfo(this.config.difficulty).speedMult;
+        const baseSpeed =
+          z.beh.canVault && z.hasVaulted
+            ? (z.beh.vaultedSpeedPxPerSec ?? 8.5)
+            : z.beh.speedPxPerSec;
         const spd =
-          z.beh.speedPxPerSec * this.config.zombieSpeedMult * zSpdMult * diffSpdMult * speedScale * (z.enraged ? 2.2 : 1);
+          baseSpeed *
+          this.config.zombieSpeedMult *
+          zSpdMult *
+          diffSpdMult *
+          z.speedJitter *
+          speedScale *
+          (z.enraged ? 2.35 : 1);
         z.x -= spd * dt;
         z.container.position.set(z.x, z.y);
 
         // Trigger row mower or lose house (non-IZ)
-        if (this.config.mode !== 'iz' && z.x <= BOARD_X - 18) {
+        if (this.config.mode !== 'iz' && !z.headDropped && z.x <= BOARD_X - 18) {
           const mower = this.mowers[z.row];
           if (mower && mower.active && !mower.triggered && !mower.removed) {
             mower.triggered = true;
@@ -3686,7 +3805,7 @@ export class BoardEngine {
   }
 
   private findBiteTargetPlant(z: ZombieInstance): PlantInstance | null {
-    if (this.config.mode === 'tower') return null;
+    if (this.config.mode === 'tower' || z.headDropped) return null;
     const col = Math.floor((z.x - BOARD_X) / this.cellW);
     if (col < 0 || col >= this.cols) return null;
     const slot = this.tileGrid[z.row]?.[col];
@@ -3813,7 +3932,11 @@ export class BoardEngine {
     }
     for (const z of this.zombies) {
       if (!z.removed && !z.dying && !z.hypnotized && Math.hypot(z.x - x, (z.y - y) * yScale) <= radius) {
+        const rewardSun = plantId === 1002 && !z.headDropped;
         this.damageZombie(z, dmg, { ignoreShield: true, chillDur: beh.chillDur, freezeDur: beh.freezeDur });
+        if (rewardSun) {
+          void this.spawnSun(z.x, z.y - 24, z.y + 8, 25);
+        }
       }
     }
   }
@@ -4119,7 +4242,7 @@ export class BoardEngine {
     let best: ZombieInstance | null = null;
     let bestD = maxDist;
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized || z.row !== row || z.x < x - behind) continue;
+      if (!this.isHostileTargetable(z) || z.row !== row || z.x < x - behind) continue;
       const d = Math.abs(z.x - x);
       if (d <= bestD) {
         bestD = d;
@@ -4132,7 +4255,7 @@ export class BoardEngine {
   private findFurthestOrNearestHostileInRow(row: number, x: number): ZombieInstance | null {
     let best: ZombieInstance | null = null;
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized || z.row !== row || z.x < x - 12) continue;
+      if (!this.isHostileTargetable(z) || z.row !== row || z.x < x - 12) continue;
       if (!best || z.x < best.x) best = z;
     }
     return best;
@@ -4142,7 +4265,7 @@ export class BoardEngine {
     let best: ZombieInstance | null = null;
     let bestD = Infinity;
     for (const z of this.zombies) {
-      if (z.removed || z.dying || z.hypnotized) continue;
+      if (!this.isHostileTargetable(z)) continue;
       const d = Math.hypot(z.x - x, (z.y - 40) - y);
       if (d < bestD) {
         bestD = d;

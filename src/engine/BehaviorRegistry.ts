@@ -208,6 +208,10 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     b.splashRadius = 110;
     b.splashRatio = 0.65;
   }
+  if (p.id === 1005) {
+    b.splashRadius = 85;
+    b.splashRatio = 1.0;
+  }
   if (b.bulletKind === 'snowpea' || b.bulletKind === 'wintermelon') {
     b.chillDur = 4.5;
   }
@@ -246,7 +250,7 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   } else if (p.layer === 'Pumpkin' || hasChain(p, 'Pumpkin')) {
     b.kind = isShooter ? 'shooter' : 'pumpkin';
     b.thornsDamage = anc.ids.has(17) || anc.classes.has('Caltrop') ? 35 : 0;
-  } else if (hasChain(p, 'CherryBomb', 'CherryJalapeno') && !isShooter) {
+  } else if (hasChain(p, 'CherryBomb', 'CherryJalapeno', 'SunBomb') && !isShooter) {
     b.kind = cls === 'CherryJalapeno' ? 'instant_row' : 'instant_bomb';
     b.explodeRadius = 175;
     b.explodeDamage = p.dmg >= 300 ? p.dmg : 1800;
@@ -374,8 +378,8 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
   const z = assets.getZombie(zombieId);
   if (!z) {
     return {
-      speedPxPerSec: 21,
-      biteDps: 80,
+      speedPxPerSec: 14,
+      biteDps: 75,
       armor1Type: 'none',
       armor2Type: 'none',
       canVault: false,
@@ -384,6 +388,7 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
       aquatic: false,
       gargantuar: false,
       vehicle: false,
+      hasCriticalHp: true,
       explodeTimer: 0,
       enrageOnArmor2Break: false,
       isBoss: false,
@@ -394,25 +399,31 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
   const cls = z.scriptClass;
   const enL = z.en.toLowerCase();
 
-  let speed = 21;
+  let speed = 14;
   if (hasChain(z, 'ZombieFootball') || cls.includes('Football')) {
-    speed = 42;
-  } else if (hasChain(z, 'PolevaulterZombie') || cls.includes('Polevaulter')) {
-    speed = 38;
-  } else if (hasChain(z, 'DolphinriderZ', 'SnowDolphinrider')) {
     speed = 34;
+  } else if (hasChain(z, 'PolevaulterZombie', 'DrownZombie') || cls.includes('Polevaulter')) {
+    speed = 30;
   } else if (hasChain(z, 'JackboxZombie', 'SuperJackboxZombie')) {
-    speed = 34;
+    speed = 28;
   } else if (hasChain(z, 'PogoZombie', 'SuperPogoZombie')) {
-    speed = 32;
-  } else if (hasChain(z, 'FlagZombie')) {
-    speed = 26;
+    speed = 21;
+  } else if (hasChain(z, 'BalloonZombie', 'IronBalloonZombie') || cls.includes('Balloon')) {
+    speed = 20;
   } else if (hasChain(z, 'DriverZombie', 'SuperDriverZombie', 'CatapultZombie')) {
-    speed = 24;
-  } else if (hasChain(z, 'Gargantuar', 'IronGargantuar')) {
-    speed = 18;
-  } else if (hasTag(z, 'IsAirShipZombie')) {
     speed = 19;
+  } else if (hasChain(z, 'FlagZombie')) {
+    speed = 18;
+  } else if (hasChain(z, 'DolphinriderZ', 'SnowDolphinrider')) {
+    speed = 18;
+  } else if (hasChain(z, 'SnorkleZombie') || enL.includes('duck')) {
+    speed = 15;
+  } else if (hasTag(z, 'IsAirShipZombie')) {
+    speed = 15;
+  } else if (hasChain(z, 'Gargantuar', 'IronGargantuar', 'SuperGargantuar') || hasTag(z, 'IsGargantuar')) {
+    speed = 13.5;
+  } else if (hasChain(z, 'PaperZombie', 'ElitePaperZombie', 'PaperCherryZ') || cls.includes('Paper')) {
+    speed = 13;
   }
 
   let armor1Type: ZombieBehavior['armor1Type'] = 'none';
@@ -439,20 +450,31 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
     }
   }
 
+  const canVault = hasChain(z, 'PolevaulterZombie') || cls.includes('Polevaulter');
+  const gargantuar = hasTag(z, 'IsGargantuar') || hasChain(z, 'Gargantuar', 'IronGargantuar', 'SuperGargantuar');
+  const vehicle = hasTag(z, 'IsDriverZombie') || hasChain(z, 'DriverZombie', 'SuperDriverZombie', 'CatapultZombie');
   const isBoss = hasTag(z, 'BossZombies') || z.hp >= 15000;
   const isLeader = hasTag(z, 'UltimateZombie', 'EliteZombie') || isBoss;
+  const rawAtk = z.atk || 50;
+  const biteDps = gargantuar
+    ? Math.min(600, Math.max(250, rawAtk * 0.35))
+    : rawAtk >= 200
+      ? Math.min(450, rawAtk * 0.9)
+      : Math.max(50, rawAtk) * 1.5;
 
   const beh: ZombieBehavior = {
     speedPxPerSec: speed,
-    biteDps: Math.max(50, z.atk || 50) * 1.4,
+    vaultedSpeedPxPerSec: canVault ? 8.5 : undefined,
+    biteDps,
     armor1Type,
     armor2Type,
-    canVault: hasChain(z, 'PolevaulterZombie') || cls.includes('Polevaulter'),
+    canVault,
     canPogo: hasChain(z, 'PogoZombie', 'SuperPogoZombie'),
     flying: hasTag(z, 'IsAirZombie', 'IsAirShipZombie') || cls.includes('Balloon') || cls.includes('Kirov'),
     aquatic: hasTag(z, 'WaterZombie') || cls.includes('Snorkle') || cls.includes('Dolphin') || cls.includes('Submarine'),
-    gargantuar: hasTag(z, 'IsGargantuar') || hasChain(z, 'Gargantuar', 'IronGargantuar'),
-    vehicle: hasTag(z, 'IsDriverZombie') || hasChain(z, 'DriverZombie', 'SuperDriverZombie', 'CatapultZombie'),
+    gargantuar,
+    vehicle,
+    hasCriticalHp: !gargantuar && !vehicle && !isBoss && !hasTag(z, 'IsStatue') && !enL.includes('statue'),
     explodeTimer: hasChain(z, 'JackboxZombie', 'SuperJackboxZombie') ? 10 + Math.random() * 8 : 0,
     enrageOnArmor2Break: armor2Type === 'paper',
     isBoss,

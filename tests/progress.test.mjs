@@ -594,3 +594,297 @@ test('only a live, resumed battle restarts its render ticker', async (t) => {
   assert.equal(ticker.started, false);
   assert.equal(board.getSnapshot().phase, 'won');
 });
+
+async function createPlayableBoard(t, config, deck) {
+  const assets = await loadAssets(t);
+  for (const method of ['loadPlantRig', 'loadZombieRig', 'loadCommonRig']) {
+    t.mock.method(assets, method, async () => null);
+  }
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const board = new BoardEngine({}, config, {
+    onHudUpdate() {},
+    onFusionToast() {},
+    onGameEnd() {},
+  });
+  t.after(() => board.destroy());
+  board.app = { destroy() {} };
+  await board.buildMowers();
+  board.phase = 'playing';
+  board.waveTimer = config.firstWaveDelay;
+  if (deck) board.setDeck(deck);
+  return { board, assets };
+}
+
+test('a single Peashooter defeats a Conehead Zombie at Difficulty 2 before col 1', async (t) => {
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { board } = await createPlayableBoard(t, { ...getClassicAdventureLevels(2)[1], initialSun: 500 }, [0]);
+  board.setSelectedCard(0);
+  await board.handleTileClick(2, 0);
+  const pea = board.plants[0];
+  await board.spawnZombieAt(2, 2, 1130);
+  const cone = board.zombies[0];
+  for (let tick = 0; tick < 1600 && !cone.dying && !cone.removed; tick++) {
+    board.updatePlants(0.05);
+    board.updateZombies(0.05);
+    board.updateBullets(0.05);
+  }
+  assert.ok(cone.dying || cone.removed);
+  assert.ok(cone.x > board.colCenterX(1), `cone reached x=${cone.x}`);
+  assert.equal(pea.hp, pea.maxHp);
+});
+
+test('critical HP bleed-out stops biting and targeting for normal zombies but not Gargantuars', async (t) => {
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { board } = await createPlayableBoard(t, { ...getClassicAdventureLevels(2)[1], initialSun: 500 }, [0, 3]);
+  board.setSelectedCard(0);
+  await board.handleTileClick(2, 0);
+  board.setSelectedCard(1);
+  await board.handleTileClick(2, 3);
+  const [pea, nut] = board.plants;
+
+  await board.spawnZombieAt(0, 2, board.colCenterX(3) + 10);
+  await board.spawnZombieAt(35, 1, board.colCenterX(5));
+  const [normal, garg] = board.zombies;
+
+  board.damageZombie(normal, normal.maxHp - 85);
+  assert.equal(normal.headDropped, true);
+  assert.equal(board.hasShooterTarget(pea), false);
+
+  board.damageZombie(garg, garg.maxHp - 900);
+  assert.equal(garg.headDropped, false);
+
+  const nutHpBefore = nut.hp;
+  for (let tick = 0; tick < 50; tick++) {
+    board.updateZombies(0.05);
+    assert.equal(nut.hp, nutHpBefore);
+  }
+  assert.ok(normal.dying || normal.removed);
+  assert.equal(garg.headDropped, false);
+  assert.equal(garg.dying, false);
+  assert.equal(garg.hp, 900);
+});
+
+test('Polevaulter slows down after vaulting a plant', async (t) => {
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { board } = await createPlayableBoard(t, { ...getClassicAdventureLevels(2)[2], initialSun: 500 }, [0]);
+  board.setSelectedCard(0);
+  await board.handleTileClick(2, 4);
+  await board.spawnZombieAt(3, 2, board.colCenterX(4) + 20);
+  const pole = board.zombies[0];
+  board.updateZombies(0.05);
+  assert.equal(pole.hasVaulted, true);
+
+  const xBefore = pole.x;
+  for (let tick = 0; tick < 20; tick++) {
+    board.updateZombies(0.05);
+  }
+  const dist = xBefore - pole.x;
+  assert.ok(dist > 0 && dist < 12, `post-vault speed was ${dist} px/s`);
+});
+
+test('Wave 10 Huge Wave never spawns uninvited SuperGargantuar (43)', async (t) => {
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { board } = await createPlayableBoard(t, getClassicAdventureLevels(2)[3], [0]);
+  const spawnedIds = [];
+  for (let w = 0; w < 10; w++) {
+    board.waveTimer = 0.01;
+    board.updateWaves(0.05);
+    await Promise.resolve();
+    while (board.waveBudgetRemaining > 0) {
+      board.waveSpawnCooldown = 0;
+      board.updateWaves(0.05);
+      await Promise.resolve();
+    }
+    for (const z of board.zombies) {
+      spawnedIds.push(z.zombieId);
+    }
+    board.zombies.length = 0;
+  }
+  assert.equal(board.currentWave, 10);
+  assert.equal(spawnedIds.includes(43), false);
+});
+
+for (const [label, getConfig] of [
+  ['classic-adv-2', (cat) => cat.getClassicAdventureLevels(2)[1]],
+  ['star-main-1-2', (cat) => cat.getStarryAdventureChapters(2)[0].mainLevels[1]],
+]) {
+  test(`Level 2 (${label}) at Difficulty 2 clears cleanly with Pea + Sun + Cherry`, async (t) => {
+    const catalog = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+    const config = getConfig(catalog);
+    assert.equal(config.allowedZombies.includes(1), false);
+    const { board } = await createPlayableBoard(t, config, [0, 1, 2]);
+    board.autoCollect = true;
+
+    const spawnedByWave = [];
+    const seenUids = new Set();
+    const recordNewSpawns = () => {
+      for (const z of board.zombies) {
+        if (!seenUids.has(z.uid)) {
+          seenUids.add(z.uid);
+          spawnedByWave.push({ wave: board.currentWave, id: z.zombieId });
+        }
+      }
+    };
+
+    for (let tick = 0; tick < 8500 && board.phase === 'playing'; tick++) {
+      board.tick(0.05);
+      await Promise.resolve();
+      recordNewSpawns();
+
+      const snap = board.getSnapshot();
+      const [peaCard, sunCard, cherryCard] = snap.cards;
+      const rows = board.rows;
+
+      const rowThreats = Array.from({ length: rows }, (_, r) => {
+        const hostiles = board.zombies.filter((z) => !z.removed && !z.dying && !z.hypnotized && z.row === r);
+        const peas = board.plants.filter((p) => !p.dead && p.row === r && p.plantId === 0).length;
+        const hasCone = hostiles.some((z) => z.a1Hp > 0);
+        const need = hostiles.length === 0 ? 0 : board.currentWave >= config.maxWaves ? 3 : hasCone ? 2 : 1;
+        const minX = hostiles.reduce((m, z) => Math.min(m, z.x), Infinity);
+        return { row: r, hostiles, peas, need, minX };
+      });
+
+      const urgent = rowThreats
+        .filter((tRow) => tRow.peas < tRow.need)
+        .sort((a, b) => a.minX - b.minX)[0];
+
+      const sunCount = board.plants.filter((p) => !p.dead && p.plantId === 1).length;
+      const urgentClose = urgent && urgent.minX < board.colCenterX(6);
+
+      if (urgentClose && peaCard.cooldownLeft <= 0 && peaCard.affordable) {
+        for (const col of [1, 2, 3, 4]) {
+          if (!board.tileGrid[urgent.row][col].mains.length) {
+            board.setSelectedCard(0);
+            await board.handleTileClick(urgent.row, col);
+            break;
+          }
+        }
+      } else if (sunCount < 5 && sunCard.cooldownLeft <= 0 && sunCard.affordable) {
+        for (let r = 0; r < rows; r++) {
+          if (!board.tileGrid[r][0].mains.length) {
+            board.setSelectedCard(1);
+            await board.handleTileClick(r, 0);
+            break;
+          }
+        }
+      } else if (urgent && peaCard.cooldownLeft <= 0 && peaCard.affordable) {
+        for (const col of [1, 2, 3, 4]) {
+          if (!board.tileGrid[urgent.row][col].mains.length) {
+            board.setSelectedCard(0);
+            await board.handleTileClick(urgent.row, col);
+            break;
+          }
+        }
+      } else if (cherryCard.cooldownLeft <= 0 && cherryCard.affordable) {
+        const danger = rowThreats.find((tRow) => tRow.minX < board.colCenterX(4) && tRow.peas < 2);
+        if (danger) {
+          const targetCol = Math.max(1, Math.min(7, Math.floor((danger.minX - 255) / 82)));
+          if (!board.tileGrid[danger.row][targetCol].mains.length) {
+            board.setSelectedCard(2);
+            await board.handleTileClick(danger.row, targetCol);
+          }
+        }
+      } else if (peaCard.cooldownLeft <= 0 && peaCard.affordable) {
+        const reinforce = [...rowThreats].sort((a, b) => a.peas - b.peas)[0];
+        if (reinforce && reinforce.peas < 2) {
+          for (const col of [1, 2, 3, 4]) {
+            if (!board.tileGrid[reinforce.row][col].mains.length) {
+              board.setSelectedCard(0);
+              await board.handleTileClick(reinforce.row, col);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    assert.equal(board.phase, 'won');
+    assert.ok(board.mowers.every((m) => !m.triggered), 'mowers should remain untriggered');
+    const nonHugeFlags = spawnedByWave.filter((s) => s.wave < config.maxWaves && s.id === 1);
+    assert.deepEqual(nonHugeFlags, []);
+  });
+}
+
+test('Difficulty 1-5 scaling and early fusion perks (PeaSunFlower & SunBomb)', async (t) => {
+  const { getClassicAdventureLevels } = await vite.ssrLoadModule('/src/ui/levelsCatalog.ts');
+  const { BoardEngine } = await vite.ssrLoadModule('/src/engine/BoardEngine.ts');
+  const assets = await loadAssets(t);
+  for (const method of ['loadPlantRig', 'loadZombieRig', 'loadCommonRig']) {
+    t.mock.method(assets, method, async () => null);
+  }
+
+  // Verify Difficulty 4 (30% DR, +10% speed) & Difficulty 5 (60% DR, +20% speed)
+  const speeds = {};
+  const dmgTaken = {};
+  for (const diff of [2, 4, 5]) {
+    const b = new BoardEngine({}, getClassicAdventureLevels(diff)[3], { onHudUpdate() {}, onGameEnd() {} });
+    t.after(() => b.destroy());
+    b.phase = 'playing';
+    await b.spawnZombieAt(0, 2, 900);
+    const z = b.zombies[0];
+    z.speedJitter = 1;
+    const beforeHp = z.hp;
+    b.damageZombie(z, 100);
+    dmgTaken[diff] = beforeHp - z.hp;
+    const beforeX = z.x;
+    b.updateZombies(1.0);
+    speeds[diff] = beforeX - z.x;
+  }
+  assert.equal(dmgTaken[2], 100);
+  assert.equal(dmgTaken[4], 70);
+  assert.equal(dmgTaken[5], 40);
+  assert.ok(Math.abs(speeds[4] / speeds[2] - 1.1) < 1e-6);
+  assert.ok(Math.abs(speeds[5] / speeds[2] - 1.2) < 1e-6);
+
+  // Verify total wave budget strictly increases from Difficulty 1 to 5
+  const totalBudgets = [];
+  for (const diff of [1, 2, 3, 4, 5]) {
+    const b = new BoardEngine({}, getClassicAdventureLevels(diff)[3], { onHudUpdate() {}, onGameEnd() {} });
+    t.after(() => b.destroy());
+    b.phase = 'playing';
+    let sum = 0;
+    for (let w = 0; w < 10; w++) {
+      b.waveTimer = 0.01;
+      b.updateWaves(0.05);
+      sum += b.waveBudgetRemaining;
+      b.waveBudgetRemaining = 0;
+      b.zombies.length = 0;
+    }
+    totalBudgets.push(sum);
+  }
+  for (let i = 1; i < totalBudgets.length; i++) {
+    assert.ok(totalBudgets[i] > totalBudgets[i - 1], `budgets=${totalBudgets}`);
+  }
+
+  // Verify PeaSunFlower (1000) spawns +5 sun on 3rd shot impact
+  const { board: peaSunBoard } = await createPlayableBoard(
+    t,
+    { ...getClassicAdventureLevels(2)[1], initialSun: 500 },
+    [1000],
+  );
+  peaSunBoard.setSelectedCard(0);
+  await peaSunBoard.handleTileClick(2, 1);
+  await peaSunBoard.spawnZombieAt(4, 2, peaSunBoard.colCenterX(6));
+  for (let tick = 0; tick < 200; tick++) {
+    peaSunBoard.updatePlants(0.05);
+    peaSunBoard.updateBullets(0.05);
+    await Promise.resolve();
+  }
+  assert.ok(peaSunBoard.suns.some((s) => s.value === 5), 'PeaSunFlower should drop 5 sun on 3rd hit');
+
+  // Verify SunBomb (1002) spawns +25 sun per targetable zombie damaged
+  const { board: sunBombBoard } = await createPlayableBoard(
+    t,
+    { ...getClassicAdventureLevels(2)[1], initialSun: 500 },
+    [1, 2],
+  );
+  await sunBombBoard.spawnZombieAt(2, 2, sunBombBoard.colCenterX(3));
+  await sunBombBoard.spawnZombieAt(2, 2, sunBombBoard.colCenterX(3) + 25);
+  sunBombBoard.setSelectedCard(0);
+  await sunBombBoard.handleTileClick(2, 3);
+  sunBombBoard.setSelectedCard(1);
+  await sunBombBoard.handleTileClick(2, 3);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(sunBombBoard.suns.filter((s) => s.value === 25).length, 2);
+});

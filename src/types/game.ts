@@ -284,6 +284,7 @@ export interface PlantBehavior {
 
 export interface ZombieBehavior {
   speedPxPerSec: number;
+  vaultedSpeedPxPerSec?: number;
   biteDps: number;
   armor1Type: 'none' | 'cone' | 'bucket' | 'metal' | 'ice';
   armor2Type: 'none' | 'door' | 'paper' | 'trash';
@@ -293,6 +294,7 @@ export interface ZombieBehavior {
   aquatic: boolean;
   gargantuar: boolean;
   vehicle: boolean;
+  hasCriticalHp: boolean;
   explodeTimer: number;
   enrageOnArmor2Break: boolean;
   isBoss: boolean;
