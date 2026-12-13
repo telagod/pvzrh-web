@@ -1,7 +1,8 @@
 import { Application, Graphics, Sprite } from 'pixi.js';
 import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
-import { fusionSystem } from '../engine/FusionSystem';
+import { fusionSystem, GIANT_RECIPES } from '../engine/FusionSystem';
+import { GOLD_POWERS, SILVER_UPGRADES } from '../engine/Marigold';
 import { attachPixiRecovery } from '../render/pixiRecovery';
 import { UnityAnimator } from '../render/UnityAnimator';
 import { UnityRigInstance } from '../render/UnityRigInstance';
@@ -56,6 +57,7 @@ export class Almanac {
     onClose: () => void,
     initialPlantId?: number,
     initialView: 'index' | 'plants' | 'zombies' = 'index',
+    private readonly pausedBoardRigs?: ReadonlySet<string>,
   ) {
     this.uiRoot = uiRoot;
     this.onClose = onClose;
@@ -495,7 +497,7 @@ export class Almanac {
           (p) => `
           <button class="pvz-packet in-almanac ${p.id === this.selectedPlantId ? 'active' : ''}" data-id="${p.id}" title="${escHtml(p.name)} (#${p.id})">
             <img class="pkt-frame" src="${getCardFrameUrl(p)}" alt="" />
-            <img class="pkt-portrait" src="assets/portraits/plants/${p.portrait}" loading="lazy" alt="${escHtml(p.name)}" />
+            <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(p.id)}" loading="lazy" alt="${escHtml(p.name)}" />
             <span class="pkt-cost">${p.cost}</span>
           </button>
         `,
@@ -538,6 +540,7 @@ export class Almanac {
     rInst.container.scale.set(scale);
     rInst.container.position.set(bx, by);
     this.previewApp.stage.addChild(rInst.container);
+    assets.trimRigCache(new Set(this.pausedBoardRigs).add(rInst.rig.key));
   }
 
   private updatePreviewBackdrop(isWater: boolean, isRoof: boolean): void {
@@ -565,6 +568,19 @@ export class Almanac {
       const p = assets.getPlant(this.selectedPlantId) ?? assets.getPlant(0)!;
       const producedBy = fusionSystem.getRecipesProducing(p.id);
       const usesIn = fusionSystem.getRecipesUsing(p.id);
+      const pair = [...SILVER_UPGRADES].find(([id, rule]) => id === p.id || rule.result === p.id);
+      const power = GOLD_POWERS.get(pair?.[1].result ?? p.id);
+      const coffee = pair || power ? `<div class="alm-sec"><h4>金咖啡豆 · G</h4>
+        ${pair ? `<div class="alm-formula">${this.chipBtn(assets.getPlant(pair[0]))}
+        <span>花 ${pair[1].price}${pair[1].doubles ? ' 起' : ''} →</span>${this.chipBtn(assets.getPlant(pair[1].result))}</div>` : ''}
+        ${power ? `<p>${power.label} · ${power.price} 金钱 · 冷却 ${power.cooldown} 秒${power.freeOnUpgrade ? '。升级时免费发动一次。' : ''}</p>` : ''}
+        <p>点战场左上角的金咖啡豆，再点植物标价。每花 500 金钱返 25 阳光。</p></div>` : '';
+      const giants = GIANT_RECIPES.filter(r => p.id === 244 || r.result === p.id || r.center === p.id);
+      const giantHtml = giants.length ? `<div class="alm-sec"><h4>融合洋芋 · 同行相邻三格</h4>
+        <p>按顺序种好三格，再把融合洋芋放到中间。成功后获得一次性卡片。</p>
+        <div class="alm-recipes">${giants.map(r => `<div class="alm-formula">
+          ${[r.left, r.center, r.right].map(id => this.chipBtn(assets.getPlant(id))).join(' ')}
+          <span>→</span> ${this.chipBtn(assets.getPlant(r.result))}</div>`).join('')}</div></div>` : '';
 
       this.updatePreviewBackdrop(p.layer === 'Lily' || p.tags.includes('WaterPlants'), p.layer === 'Pot');
       titleEl.innerHTML = `<span>${escHtml(p.name)}</span><small>#${p.id}</small>`;
@@ -572,11 +588,11 @@ export class Almanac {
       const parentHtml = producedBy.length
         ? `<div class="alm-sec"><h4>🔮 合成配方</h4><div class="alm-recipes">
             ${producedBy
-              .slice(0, 5)
               .map((r) => {
                 const pa = assets.getPlant(r.a);
                 const pb = assets.getPlant(r.b);
-                return `<div class="alm-formula">${this.chipBtn(pa)} <span>+</span> ${this.chipBtn(pb)} <span>→</span> <strong>${escHtml(p.name)}</strong></div>`;
+                if (r.upgrade) return `<div class="alm-formula">先种 ${this.chipBtn(pa)} <span>＋ 本卡或肥料</span></div>`;
+                return `<div class="alm-formula">${r.ordered ? '先种' : ''}${this.chipBtn(pa)} <span>+</span> ${this.chipBtn(pb)} <span>→</span> <strong>${escHtml(p.name)}</strong></div>`;
               })
               .join('')}
           </div></div>`
@@ -585,12 +601,12 @@ export class Almanac {
       const nextHtml = usesIn.length
         ? `<div class="alm-sec"><h4>✨ 可参与融合 (${usesIn.length} 种)</h4><div class="alm-recipes">
             ${usesIn
-              .slice(0, 12)
               .map((r) => {
                 const other = r.a === p.id ? assets.getPlant(r.b) : assets.getPlant(r.a);
                 const res = assets.getPlant(r.result);
                 if (!other || !res) return '';
-                return `<div class="alm-formula"><span>+</span> ${this.chipBtn(other)} <span>→</span> ${this.chipBtn(res)}</div>`;
+                const order = r.ordered ? r.a === p.id ? '再加' : '先种' : '+';
+                return `<div class="alm-formula"><span>${order}</span> ${this.chipBtn(other)} <span>→</span> ${this.chipBtn(res)}</div>`;
               })
               .join('')}
           </div></div>`
@@ -615,6 +631,8 @@ export class Almanac {
         ${p.info ? `<div class="alm-parchment-lore">${escHtml(p.info).replace(/\n/g, '<br/>')}</div>` : ''}
         ${p.intro ? `<div class="alm-parchment-lore italic">${escHtml(p.intro).replace(/\n/g, '<br/>')}</div>` : ''}
         ${parentHtml}
+        ${coffee}
+        ${giantHtml}
         ${nextHtml}
       `;
 
@@ -720,7 +738,7 @@ export class Almanac {
   private chipBtn(p?: PlantDef): string {
     if (!p) return '';
     return `<button class="alm-jump-chip" data-jump-plant="${p.id}">
-      ${p.portrait ? `<img src="assets/portraits/plants/${p.portrait}" alt="" />` : ''}
+      ${p.portrait ? `<img src="${assets.getPlantPortraitUrl(p.id)}" alt="" />` : ''}
       <span>${escHtml(p.name)}</span>
     </button>`;
   }
@@ -729,6 +747,7 @@ export class Almanac {
     if (this.destroyed) return;
     this.destroyed = true;
     this.destroyPreview();
+    assets.trimRigCache(this.pausedBoardRigs);
     this.uiRoot.innerHTML = '';
   }
 }

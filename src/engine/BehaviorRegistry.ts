@@ -1,5 +1,7 @@
 import { assets } from '../assets/AssetLoader';
 import { fusionSystem } from './FusionSystem';
+import { CANNONS } from './Cannon';
+import { isPhoenix, isRoyalMushroom } from './AdvancedPlants';
 import type { BulletKind, PlantBehavior, PlantDef, ZombieBehavior, ZombieDef } from '../types/game';
 
 const plantBehaviorCache = new Map<number, PlantBehavior>();
@@ -58,6 +60,16 @@ function ancestorInfo(plantId: number): {
 }
 
 function inferBulletKind(p: PlantDef, anc: ReturnType<typeof ancestorInfo>): BulletKind {
+  if (p.id === 908 || p.id === 987) return 'frostspike';
+  if (p.id === 929 || p.id === 988) return 'lightspike';
+  if (isPhoenix(p.id)) return 'blazepea';
+  if (p.id === 1004 || p.id === 255) return 'rollingnut';
+  if (p.id === 1011) return 'debris';
+  if (p.id === 1007 || p.id === 1240 || p.id === 1432) return 'potatobullet';
+  if (p.id === 1035 || p.id === 1046) return 'frostspike';
+  if (p.id === 1067 || p.id === 1082 || p.id === 1076) return 'cactus';
+  if (p.id === 1342) return 'cabbage';
+  if (p.id === 1300 || p.id === 1175) return 'puff';
   const en = p.en.toLowerCase();
   const cls = p.scriptClass.toLowerCase();
   const hasFire = anc.tags.has('FirePlants') || anc.tags.has('TorchPlants') || anc.classes.has('Jalapeno') || anc.classes.has('TorchWood') || cls.includes('fire') || en.includes('fire');
@@ -85,7 +97,8 @@ function inferBulletKind(p: PlantDef, anc: ReturnType<typeof ancestorInfo>): Bul
   if (hasChain(p, 'Cactus')) {
     return 'cactus';
   }
-  if (hasChain(p, 'SmallPuff', 'FumeShroom', 'GloomShroom')) {
+  if (hasChain(p, 'FumeShroom', 'GloomShroom') || p.id === 1298) return 'fume';
+  if (hasChain(p, 'SmallPuff') || p.id === 9) {
     return 'puff';
   }
   if (hasDoom) return 'doompea';
@@ -136,9 +149,8 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     splashRadius: 0,
     splashRatio: 0,
     knockbackPx: 0,
-    hypnoOnHit: anc.ids.has(8) || cls.toLowerCase().includes('hypno'),
     sunOnHit: false,
-    stackable3: hasTag(p, 'PuffPlants') || p.id === 6 || p.id === 19 || anc.ids.has(6),
+    stackable3: hasTag(p, 'PuffPlants'),
     tallBlock: hasTag(p, 'TallNutPlants') || hasChain(p, 'TallNut', 'TallNutFootball', 'HolographicPlant'),
     nocturnalSleep: false,
     aquaticOnly: p.layer === 'Lily' || hasTag(p, 'WaterPlants', 'KelpPlants') || p.id === 19,
@@ -175,11 +187,20 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   };
 
   // Multi-shot overrides from real class & ancestry (not Chinese guesses)
-  if (enL.includes('gatling') || cls.toLowerCase().includes('gatling')) {
+  if (hasChain(p, 'SplitPea')) {
+    b.splitShot = true;
+    b.shotCount = 3;
+  } else if (hasChain(p, 'SuperSnowGatling') || enL.includes('supergatling')) {
+    b.shotCount = 6;
+  } else if (enL.includes('gatling') || cls.toLowerCase().includes('gatling')) {
     b.shotCount = 4;
-  } else if (enL.includes('repeater') || cls.toLowerCase().includes('repeater') || anc.classes.has('SplitPea')) {
+  } else if (enL.includes('repeater') || enL.includes('double') || cls.includes('Repeater') || p.id === 1067 || p.id === 1347) {
     b.shotCount = 2;
   }
+  if (infoL.includes('增生豆荚')) {
+    b.sproutResult = fusionSystem.getFusionResult(p.id, 0) ?? undefined;
+  }
+  if (anc.ids.has(20)) b.light = p.id === 20 ? 'lantern' : 'cross';
   if (anc.ids.has(14) || hasChain(p, 'ThreePeater')) {
     b.lanes = 'three';
   } else if (hasChain(p, 'StarFruit', 'SwordStarfruit')) {
@@ -189,18 +210,26 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   } else if (hasChain(p, 'Thrower', 'Cabbage', 'Cornpult', 'Melonpult', 'WaterAloes')) {
     b.lanes = 'lob';
     if (p.atkIv <= 0) b.attackInterval = 2.9;
+  } else if (p.id === 1070 || p.id === 1072 || p.id === 1300) {
+    b.lanes = 'radial';
+    b.shotCount = 4;
+    b.rangeCols = p.id === 1300 ? 2.2 : 1.5;
+  } else if (p.id === 1046) {
+    b.shotCount = 4;
+    b.splashRadius = 83;
+    b.splashRatio = 0.5;
   } else if (hasChain(p, 'FumeShroom', 'GloomShroom') || cls.toLowerCase().includes('fume')) {
     b.lanes = 'pierce_all';
-    b.rangeCols = 4.5;
+    b.rangeCols = p.id === 1298 ? 10 : 4.5;
   } else if (hasChain(p, 'SmallPuff')) {
     b.lanes = 'pierce_short';
-    b.rangeCols = 3.5;
+    b.rangeCols = 2.5;
   }
 
   // Splash & secondary bullet effects
   if (b.bulletKind === 'melon' || b.bulletKind === 'wintermelon') {
     b.splashRadius = 90;
-    b.splashRatio = 0.45;
+    b.splashRatio = 1 / 3;
   } else if (b.bulletKind === 'cherrypea' || b.bulletKind === 'firepea' || b.bulletKind === 'superfireball') {
     b.splashRadius = 75;
     b.splashRatio = 0.5;
@@ -212,22 +241,38 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     b.splashRadius = 85;
     b.splashRatio = 1.0;
   }
-  if (b.bulletKind === 'snowpea' || b.bulletKind === 'wintermelon') {
+  if (b.bulletKind === 'snowpea' || b.bulletKind === 'wintermelon' || b.bulletKind === 'frostspike') {
     b.chillDur = 4.5;
   }
+  // Mixing a Hypno-shroom into a shooter does not confer guaranteed mind control.
+  if ((p.id >= 1267 && p.id <= 1270) || p.id === 1292) b.charmShot = 'summon';
+  if (p.id === 1023) b.charmShot = 'fume';
+  if (p.id === 1024) b.charmShot = 'rainbow';
+  if (p.id === 1286) b.charmShot = 'melon';
+  if (p.id === 1026 || p.id === 924) {
+    b.charmShot = 'burst';
+    b.splashRadius = 83;
+    b.splashRatio = 1;
+  }
+  if ([908, 987, 1035, 1037, 1046, 1072, 1074].includes(p.id)) b.freezePoints = 5;
+  if (b.bulletKind === 'lightspike') b.chillDur = 0;
+  if ([1034, 1038, 1039, 1180, 1189, 1375, 1376, 1485].includes(p.id)) b.freezePoints = 10;
+  if (p.id === 1116) b.freezePoints = 50;
+  if (p.id === 1427) b.freezePoints = 10;
+  if (b.freezePoints && !b.chillDur) b.chillDur = 4.5;
   if (b.bulletKind === 'ironpea') {
     b.knockbackPx = 10;
   }
 
   // Sun-nut & Thorn-nut fusion traits
   if (hasTag(p, 'WallNutPlants') || hasChain(p, 'WallNut', 'BigWallNut', 'Bamboo')) {
-    if (anc.ids.has(1) || anc.classes.has('SunFlower')) {
+    if (p.id !== 1006 && p.id !== 1324 && (anc.ids.has(1) || anc.classes.has('SunFlower'))) {
       b.sunOnHit = true;
     }
     if (anc.ids.has(17) || anc.classes.has('Caltrop') || anc.classes.has('Thorns')) {
       b.thornsDamage = 40;
     }
-    if (anc.ids.has(2) || anc.ids.has(16)) {
+    if (p.id !== 1003 && (anc.ids.has(2) || anc.ids.has(16))) {
       b.thornsDamage = Math.max(b.thornsDamage, 35);
     }
     if (p.hp >= 8000 || cls.toLowerCase().includes('obsidian') || cls.toLowerCase().includes('diamond')) {
@@ -240,8 +285,26 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   const isProducer =
     hasChain(p, 'Producer', 'SunFlower', 'TwinFlower', 'Marigold', 'FireSunshroom') || p.prodIv > 0;
 
-  if (hasChain(p, 'PresentZombie')) {
+  if (p.id === 1367 || p.id === 1368) {
+    // Silver and gold ice mushrooms survive their initial freeze.
+    b.kind = 'passive';
+    b.freezeDur = p.id === 1367 ? 5 : 4;
+    b.chillDur = 10;
+    b.explodeDamage = 20;
+  } else if (p.id === 1188) {
+    b.kind = 'producer';
+    b.produceInterval = 10;
+    b.sunAmount = 50;
+  } else if (p.id === 1449 || p.id === 1450 || isRoyalMushroom(p.id)) {
+    b.kind = 'hypno';
+  } else if (hasChain(p, 'PresentZombie')) {
     b.kind = 'zombie_present';
+  } else if (CANNONS.has(p.id) || p.id === 1043) {
+    const cannon = CANNONS.get(p.id);
+    b.kind = 'manual';
+    b.attackInterval = cannon?.reload ?? 30;
+    b.shotCount = cannon ? cannon.times.length * cannon.count : 1;
+    if (cannon) b.bulletKind = cannon.kind;
   } else if (p.layer === 'Lily' || hasChain(p, 'LilyPad')) {
     b.kind = isProducer ? 'producer' : isShooter ? 'shooter' : 'lilypad';
     b.aquaticOnly = true;
@@ -267,12 +330,12 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     }
   } else if (hasChain(p, 'IceShroom') && !isShooter) {
     b.kind = 'instant_ice';
-    b.freezeDur = 4.5;
-    b.chillDur = 15;
-    b.explodeDamage = Math.max(40, p.dmg);
-  } else if (hasChain(p, 'PotatoMine') && !isShooter) {
+    b.freezeDur = 4;
+    b.chillDur = 10;
+    b.explodeDamage = Math.max(20, p.dmg);
+  } else if (hasChain(p, 'PotatoMine', 'ContactMine')) {
     b.kind = 'mine';
-    b.explodeRadius = 115;
+    b.explodeRadius = 61;
     b.explodeDamage = p.dmg >= 600 ? p.dmg : 1800;
   } else if (hasChain(p, 'Squash')) {
     b.kind = 'squash';
@@ -283,6 +346,7 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     b.explodeDamage = Math.max(1800, p.dmg);
   } else if (hasChain(p, 'Caltrop', 'Thorns')) {
     b.kind = 'spike';
+    if (p.id === 1060 || p.id === 1074) b.shotCount = 2;
     b.damage = p.dmg > 0 ? p.dmg : 20;
     b.attackInterval = p.atkIv > 0 ? p.atkIv : 1.0;
   } else if (hasChain(p, 'TorchWood', 'AdvancedFurnuce')) {
@@ -302,16 +366,15 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
     b.kind = isShooter ? 'shooter' : 'umbrella';
   } else if (hasChain(p, 'Gravebuster')) {
     b.kind = 'gravebuster';
-  } else if (p.id === 8 || enL === 'hypnoshroom') {
+  } else if (p.id === 8 || p.id === 1022 || p.id === 1305 || enL === 'hypnoshroom') {
     b.kind = 'hypno';
-    b.hypnoOnHit = true;
   } else if (isShooter && isProducer) {
     b.kind = 'shooter_producer';
   } else if (isShooter) {
     b.kind = 'shooter';
   } else if (isProducer) {
     b.kind = 'producer';
-    b.sunAmount = cls.includes('Twin') || cls.includes('Painting') || p.cost >= 125 ? 50 : 25;
+    b.sunAmount = cls.includes('Twin') || cls.includes('Painting') ? 50 : 25;
   } else if (hasTag(p, 'WallNutPlants', 'BigNutPlants') || hasChain(p, 'WallNut', 'BigWallNut', 'Bamboo', 'BucketPlant', 'HolographicPlant', 'FrozenPear')) {
     b.kind = 'wall';
   } else {
@@ -328,6 +391,18 @@ export function getPlantBehavior(plantId: number): PlantBehavior {
   // Note sunflower doubles
   if (infoL.includes('一次产生两颗') || infoL.includes('双倍阳光') || hasChain(p, 'TwinFlower')) {
     b.sunAmount = 50;
+  }
+  if (p.id === 1031 || p.id === 1077 || p.id === 1184) b.sunAmount = 15;
+  if (p.id === 1048) b.thornsDamage = 50;
+  if (p.id === 1175 || p.id === 1082) b.shotCount = 2;
+  if (p.id === 1256) {
+    b.thornsDamage = 50;
+    b.tallBlock = true;
+  }
+  if (p.id === 1161) {
+    // Three simultaneous barrels per volley, not a four-round Gatling clip.
+    b.shotCount = 1;
+    b.attackInterval = 0.5 / 2.25;
   }
 
   plantBehaviorCache.set(plantId, b);
@@ -354,7 +429,6 @@ function makeDefaultBehavior(): PlantBehavior {
     splashRadius: 0,
     splashRatio: 0,
     knockbackPx: 0,
-    hypnoOnHit: false,
     sunOnHit: false,
     stackable3: false,
     tallBlock: false,
@@ -415,12 +489,14 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
   } else if (hasChain(z, 'FlagZombie')) {
     speed = 18;
   } else if (hasChain(z, 'DolphinriderZ', 'SnowDolphinrider')) {
-    speed = 18;
+    speed = z.id === 27 ? 36 : 27;
   } else if (hasChain(z, 'SnorkleZombie') || enL.includes('duck')) {
     speed = 15;
   } else if (hasTag(z, 'IsAirShipZombie')) {
-    speed = 15;
-  } else if (hasChain(z, 'Gargantuar', 'IronGargantuar', 'SuperGargantuar') || hasTag(z, 'IsGargantuar')) {
+    speed = 9;
+  } else if (hasChain(z, 'IronGargantuar')) {
+    speed = 9;
+  } else if (hasChain(z, 'Gargantuar', 'SuperGargantuar') || hasTag(z, 'IsGargantuar')) {
     speed = 13.5;
   } else if (hasChain(z, 'PaperZombie', 'ElitePaperZombie', 'PaperCherryZ') || cls.includes('Paper')) {
     speed = 13;
@@ -428,7 +504,7 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
 
   let armor1Type: ZombieBehavior['armor1Type'] = 'none';
   if (z.a1 > 0) {
-    if (cls.includes('Cone') || enL.includes('cone')) {
+    if (cls.includes('Cone') || enL.includes('cone') || cls === 'DollZombie') {
       armor1Type = 'cone';
     } else if (cls.includes('Ice') || enL.includes('ice')) {
       armor1Type = 'ice';
@@ -450,9 +526,10 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
     }
   }
 
-  const canVault = hasChain(z, 'PolevaulterZombie') || cls.includes('Polevaulter');
+  const rider = hasChain(z, 'DolphinriderZ');
+  const canVault = rider || hasChain(z, 'PolevaulterZombie') || cls.includes('Polevaulter');
   const gargantuar = hasTag(z, 'IsGargantuar') || hasChain(z, 'Gargantuar', 'IronGargantuar', 'SuperGargantuar');
-  const vehicle = hasTag(z, 'IsDriverZombie') || hasChain(z, 'DriverZombie', 'SuperDriverZombie', 'CatapultZombie');
+  const vehicle = hasTag(z, 'IsDriverZombie') || hasChain(z, 'DriverZombie', 'SuperDriverZombie', 'CatapultZombie', 'SubmarineZombie');
   const isBoss = hasTag(z, 'BossZombies') || z.hp >= 15000;
   const isLeader = hasTag(z, 'UltimateZombie', 'EliteZombie') || isBoss;
   const rawAtk = z.atk || 50;
@@ -464,7 +541,7 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
 
   const beh: ZombieBehavior = {
     speedPxPerSec: speed,
-    vaultedSpeedPxPerSec: canVault ? 8.5 : undefined,
+    vaultedSpeedPxPerSec: rider ? 13 : canVault ? 8.5 : undefined,
     biteDps,
     armor1Type,
     armor2Type,
@@ -475,7 +552,7 @@ export function getZombieBehavior(zombieId: number): ZombieBehavior {
     gargantuar,
     vehicle,
     hasCriticalHp: !gargantuar && !vehicle && !isBoss && !hasTag(z, 'IsStatue') && !enL.includes('statue'),
-    explodeTimer: hasChain(z, 'JackboxZombie', 'SuperJackboxZombie') ? 10 + Math.random() * 8 : 0,
+    explodeTimer: hasChain(z, 'JackboxZombie', 'SuperJackboxZombie') ? 10 : 0,
     enrageOnArmor2Break: armor2Type === 'paper',
     isBoss,
     isLeader,

@@ -209,8 +209,19 @@ export type BulletKind =
   | 'hypnopea'
   | 'ironpea'
   | 'sunpea'
+  | 'sunspark'
+  | 'rollingnut'
+  | 'debris'
+  | 'frostspike'
+  | 'quickice'
+  | 'lightspike'
+  | 'quicklight'
+  | 'blazepea'
   | 'cabbage'
   | 'kernel'
+  | 'cob'
+  | 'icecob'
+  | 'firecob'
   | 'butter'
   | 'melon'
   | 'wintermelon'
@@ -229,6 +240,7 @@ export interface PlantBehavior {
     | 'shooter'
     | 'producer'
     | 'shooter_producer'
+    | 'manual'
     | 'wall'
     | 'mine'
     | 'instant_bomb'
@@ -254,7 +266,10 @@ export interface PlantBehavior {
     | 'passive';
   bulletKind: BulletKind;
   shotCount: number;
-  lanes: 'single' | 'three' | 'five' | 'homing' | 'pierce_short' | 'pierce_all' | 'lob';
+  splitShot?: boolean;
+  sproutResult?: number;
+  light?: 'lantern' | 'cross';
+  lanes: 'single' | 'three' | 'five' | 'homing' | 'pierce_short' | 'pierce_all' | 'lob' | 'radial';
   damage: number;
   attackInterval: number;
   rangeCols: number;
@@ -269,7 +284,8 @@ export interface PlantBehavior {
   splashRadius: number;
   splashRatio: number;
   knockbackPx: number;
-  hypnoOnHit: boolean;
+  charmShot?: 'summon' | 'rainbow' | 'fume' | 'burst' | 'melon';
+  freezePoints?: number;
   sunOnHit: boolean;
   stackable3: boolean;
   tallBlock: boolean;
@@ -360,6 +376,8 @@ export interface BoardConfig {
   firstWaveDelay: number;
   nextWaveInterval?: number;
   allowedZombies: number[];
+  /** One guaranteed member of the level's roster on the final flag. */
+  finaleZombieId?: number;
   prePlants: ExplorePrePlant[];
   presetCards?: number[];
   restrictToPresetCards?: boolean;
@@ -403,6 +421,7 @@ export interface BoardConfig {
 export interface HudCardState {
   plantId: number;
   isSubCard?: boolean;
+  singleUse?: boolean;
   cost: number;
   cooldownLeft: number;
   cooldownTotal: number;
@@ -449,6 +468,18 @@ export interface HudSnapshot {
   wave: number;
   maxWaves: number;
   waveProgress: number; // 0..1
+  nextWaveSec: number | null;
+  rushReward: number | null;
+  potFusion: boolean | null;
+  aimingName: string | null;
+  gold: {
+    balance: number;
+    sunRefunded: number;
+    free: boolean;
+    active: boolean;
+    storedSun: number;
+    targets: { uid: number; x: number; y: number; cost: number; wait: number; title: string; upgrade: boolean }[];
+  } | null;
   cards: HudCardState[];
   selectedCardIndex: number;
   conveyorMode: boolean;
@@ -493,16 +524,29 @@ export interface HudSnapshot {
   bannerText: string | null;
   hugeWaveVisible: boolean;
   finalWaveVisible: boolean;
+  rushes: number;
+  mowersUsed: number;
   kills: number;
   fusions: number;
   elapsedSec: number;
 }
 
+export interface BattleStats {
+  kills: number;
+  fusions: number;
+  elapsedSec: number;
+  wavesCleared: number;
+  mowerCount: number;
+  mowersUsed: number;
+  rushes: number;
+}
+
 export interface BoardCallbacks {
+  onHint?: (message: string) => void;
   onHudUpdate: (snap: HudSnapshot) => void;
-  onFusionToast: (parentA: PlantDef, parentB: PlantDef, result: PlantDef) => void;
+  onFusionToast?: (parentA: PlantDef, parentB: PlantDef, result: PlantDef) => void;
   onEndlessRoundComplete?: (nextRound: number, stats: { kills: number; fusions: number; sun: number }) => void;
-  onGameEnd: (won: boolean, stats: { kills: number; fusions: number; elapsedSec: number; wavesCleared: number }) => void;
+  onGameEnd: (won: boolean, stats: BattleStats) => void;
 }
 
 export type ScreenId = 'menu' | 'levels' | 'almanac' | 'battle' | 'garden' | 'travel' | 'abyss';
@@ -555,6 +599,7 @@ export interface SaveProfile {
   name: string;
   advLevel: number; // 1..45
   classicAdventureCleared: boolean;
+  classicGoals: Record<number, number>;
   starMainCleared: string[];
   starSubCleared: string[];
   clearedChallenges: string[];

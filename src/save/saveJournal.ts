@@ -7,7 +7,8 @@ export type SaveAction =
   | { kind: 'travel'; patch: Partial<TravelRunState> }
   | { kind: 'abyss'; patch: Partial<AbyssRunState> }
   | { kind: 'coins'; delta: number }
-  | { kind: 'fusion' | 'adventure' | 'explore'; id: number }
+  | { kind: 'fusion' | 'explore'; id: number }
+  | { kind: 'adventure'; id: number; goals?: number }
   | { kind: 'win'; list: 'starMainCleared' | 'starSubCleared' | 'clearedChallenges' | 'clearedIz'; id: string }
   | { kind: 'travelWin'; id: string }
   | { kind: 'survivalFlags'; scene: number; count: number }

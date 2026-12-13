@@ -1,6 +1,7 @@
 import { assets } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import type { BoardEngine } from '../engine/BoardEngine';
+import type { FusionPlan } from '../engine/FusionPlans';
 import {
   DIFFICULTY_LEVELS,
   clampDifficulty,
@@ -8,11 +9,14 @@ import {
   formatDifficultyFull,
   getDifficultyInfo,
 } from '../save/difficulty';
-import { TOOL_UNLOCK_RULES } from '../save/plantUnlocks';
+import { TOOL_UNLOCK_RULES, usesPresetCardsOnly } from '../save/plantUnlocks';
 import { saveManager } from '../save/SaveManager';
-import type { BattleToolId, BoardConfig, HudSnapshot, PlantDef } from '../types/game';
+import type { BattleStats, BattleToolId, BoardConfig, HudSnapshot, PlantDef } from '../types/game';
+import { showAdventureResults } from './AdventureResults';
 import { getFeedbackUrl } from './feedback';
 import { bindHoverImages, escHtml, formatUnityRichText, getCardFrameUrl } from './levelsCatalog';
+import { mountBattleBook } from './BattleBook';
+import { GoldHud } from './GoldHud';
 import { MaLiangPad } from './MaLiangPad';
 
 export interface BattleHudDeps {
@@ -32,6 +36,8 @@ export interface BattleHudDeps {
 function setText(element: HTMLElement, value: string): void {
   if (element.textContent !== value) element.textContent = value;
 }
+
+const SLOT_KEYS = '1234567890-=';
 
 /**
  * In-Game HUD matching PvZ Fusion visuals:
@@ -54,6 +60,7 @@ export class BattleHud {
   private cardEls: {
     btn: HTMLButtonElement;
     cdEl: HTMLElement;
+    secondsEl: HTMLElement;
     wasCooling: boolean;
     plantId: number;
   }[] = [];
@@ -83,9 +90,19 @@ export class BattleHud {
   private fertilizerBtn!: HTMLButtonElement;
   private fertilizerCountEl!: HTMLElement;
   private fertilizerTimerEl!: HTMLElement;
+  private goldHud!: GoldHud;
   private toolHintEl!: HTMLElement;
   private toolHintTextEl!: HTMLElement;
   private toolHintCancelBtn!: HTMLButtonElement;
+  private potBtn!: HTMLButtonElement;
+  private nextWaveBtn!: HTMLButtonElement;
+  private tracked?: FusionPlan;
+  private trackBtn!: HTMLButtonElement;
+  private trackLabel!: HTMLElement;
+  private trackIcon!: HTMLImageElement;
+  private trackSlot = -1;
+  private trackFertilizer = false;
+  private trackPot = false;
   private bossBarEl!: HTMLElement;
   private bossPortEl!: HTMLImageElement;
   private bossNameEl!: HTMLElement;
@@ -110,6 +127,9 @@ export class BattleHud {
   private keyHandler: (e: KeyboardEvent) => void;
   private lastCardIdsKey = '';
   private lastIzIdsKey = '';
+  private previousGoals = 0;
+  private readonly knownFusions = new Set<number>();
+  private readonly discoveries: number[] = [];
 
   constructor(host: HTMLElement, deps: BattleHudDeps) {
     this.host = host;
@@ -118,6 +138,11 @@ export class BattleHud {
   }
 
   mount(): void {
+    const stage = this.deps.config.adventureIndex;
+    if (stage) {
+      this.previousGoals = saveManager.current.classicGoals[stage] ?? 0;
+      for (const id of saveManager.current.discoveredFusions) this.knownFusions.add(id);
+    }
     const isSandbox = this.deps.config.mode === 'sandbox';
     const isIz = this.deps.config.mode === 'iz';
     const isConv = Boolean(this.deps.config.conveyorMode);
@@ -199,11 +224,12 @@ export class BattleHud {
             ${buffLabels.length > 0 ? `<button class="bh-stone-pill gold bh-buff-pill" id="bh-buffs-btn" title="查看当前生效的词条加成与敌方词缀">词条(${buffLabels.length})</button>` : ''}
             ${hasTips ? '<button class="bh-stone-pill gold" id="bh-tips-btn" title="查看本关机制与提示">提示</button>' : ''}
             <button class="bh-stone-pill" id="bh-almanac" title="查看植物与僵尸图鉴">图鉴</button>
-            <button class="bh-stone-pill" id="bh-tools-help" title="查看工具栏与快捷键说明">说明</button>
+            <button class="bh-stone-pill" id="bh-tools-help" title="查看本局配方和战斗操作">手册</button>
             <button class="bh-stone-pill" id="bh-pause" title="暂停与选项 (Space)">菜单</button>
           </div>
         </div>
 
+        <div class="bh-gold-layer" hidden></div>
         <div class="bh-boss-bar" id="bh-boss-bar" style="display:none">
           <img class="bh-boss-port" id="bh-boss-port" src="" alt="" />
           <div class="bh-boss-meta">
@@ -219,11 +245,13 @@ export class BattleHud {
         </div>
 
         <div class="bh-wave-alert" id="bh-wave-alert"><img alt="" /></div>
-        <div class="bh-toasts" id="bh-toasts"></div>
+        <div class="bh-toasts" id="bh-toasts" role="status"></div>
         <div id="bh-maliang-host"></div>
 
         <div class="bh-tool-hint" id="bh-tool-hint" style="display:none">
           <span id="bh-tool-hint-text"></span>
+          <button class="bh-tool-hint-cancel" id="bh-track" title="点这里选取下一张卡"><img alt="" /><span></span></button>
+          <button class="bh-tool-hint-cancel" id="bh-pot" title="切换花盆融合 [R]">融合花盆</button>
           <button class="bh-tool-hint-cancel" id="bh-tool-hint-cancel">取消</button>
         </div>
 
@@ -245,6 +273,7 @@ export class BattleHud {
             <img class="fm-head" id="bh-wave-head" src="assets/ui/flagmeter_head.webp" alt="" />
           </div>
           <span class="bh-wave-txt" id="bh-wave-text">准备中</span>
+          <button id="bh-next-wave" title="提前迎战可获得额外阳光 [N]" disabled></button>
         </div>
 
         <div id="bh-modal-host"></div>
@@ -252,6 +281,7 @@ export class BattleHud {
     `;
 
     this.shell = this.host.querySelector('#bh-shell');
+    this.goldHud = new GoldHud(this.host.querySelector('.bh-gold-layer')!, this.deps.board);
     this.seedBankWrap = this.host.querySelector('#bh-seedbank-wrap')!;
     this.sunSlotEl = this.host.querySelector('#bh-sun-slot')!;
     this.sunEl = this.host.querySelector('#bh-sun-val')!;
@@ -283,6 +313,24 @@ export class BattleHud {
     this.toolHintEl = this.host.querySelector('#bh-tool-hint')!;
     this.toolHintTextEl = this.host.querySelector('#bh-tool-hint-text')!;
     this.toolHintCancelBtn = this.host.querySelector('#bh-tool-hint-cancel')!;
+    this.trackBtn = this.host.querySelector('#bh-track')!;
+    this.trackLabel = this.trackBtn.querySelector('span')!;
+    this.trackIcon = this.trackBtn.querySelector('img')!;
+    this.trackBtn.addEventListener('click', () => {
+      if (this.trackFertilizer) {
+        this.deps.board.toggleFertilizer();
+        return;
+      }
+      if (this.trackSlot < 0) return;
+      const { board } = this.deps;
+      const pot = this.trackPot;
+      board.setSelectedCard(this.trackSlot);
+      if (pot && board.getSnapshot().potFusion === false) board.togglePotFusion();
+    });
+    this.potBtn = this.host.querySelector('#bh-pot')!;
+    this.nextWaveBtn = this.host.querySelector('#bh-next-wave')!;
+    this.potBtn.addEventListener('click', () => this.deps.board.togglePotFusion());
+    this.nextWaveBtn.addEventListener('click', () => this.deps.board.rushNextWave());
     this.bossBarEl = this.host.querySelector('#bh-boss-bar')!;
     this.bossPortEl = this.host.querySelector('#bh-boss-port')!;
     this.bossNameEl = this.host.querySelector('#bh-boss-name')!;
@@ -312,13 +360,20 @@ export class BattleHud {
     this.fertilizerBtn.addEventListener('click', () => this.deps.board.toggleFertilizer());
     this.toolHintCancelBtn.addEventListener('click', () => {
       const snap = this.deps.board.getSnapshot();
+      if (this.trackSlot >= 0 || this.trackFertilizer) {
+        this.trackFusion();
+        this.update(snap);
+        return;
+      }
       const anyBoardTool =
+        snap.aimingName ||
         snap.shovelActive ||
         snap.gloveActive ||
         snap.hammerActive ||
+        snap.gold?.active ||
         snap.wheelbarrowActive ||
         snap.fertilizerActive;
-      if (!anyBoardTool && snap.timeStopActive) {
+      if (snap.selectedCardIndex < 0 && !anyBoardTool && snap.timeStopActive) {
         this.deps.board.toggleTimeStop();
       } else {
         this.deps.board.cancelSelection();
@@ -365,17 +420,21 @@ export class BattleHud {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
-    if (this.host.inert || document.body.dataset.loading === '1') return;
+    if (this.host.inert || document.body.dataset.loading === '1' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
 
     const snap = this.deps.board.getSnapshot();
     if (snap.phase !== 'playing' && snap.phase !== 'paused') return;
 
-    if (e.key >= '1' && e.key <= '9') {
-      this.deps.board.setSelectedCard(Number(e.key) - 1);
-    } else if (e.key === '0') {
-      this.deps.board.setSelectedCard(9);
+    if (e.key.length === 1 && SLOT_KEYS.includes(e.key)) {
+      this.deps.board.setSelectedCard(SLOT_KEYS.indexOf(e.key));
+    } else if (e.key.toLowerCase() === 'n') {
+      this.deps.board.rushNextWave();
+    } else if (e.key.toLowerCase() === 'g') {
+      this.deps.board.toggleGold();
+    } else if (e.key.toLowerCase() === 'r') {
+      this.deps.board.togglePotFusion();
     } else if (e.key.toLowerCase() === 'q') {
       this.deps.board.toggleShovel();
     } else if (e.key.toLowerCase() === 'e') {
@@ -412,6 +471,7 @@ export class BattleHud {
     this.toolsWrap.style.display = snap.izMode ? 'none' : 'flex';
     this.sunSlotEl.style.display = snap.conveyorMode ? 'none' : 'flex';
     setText(this.sunEl, snap.infiniteSun ? '∞' : String(snap.sun));
+    this.goldHud.update(snap.gold);
 
     if (snap.conveyorMode) {
       this.syncConveyorTrack(snap);
@@ -428,7 +488,7 @@ export class BattleHud {
         item.btn.classList.toggle('unaffordable', !c.affordable);
       });
     } else {
-      const idsKey = snap.cards.map((c) => `${c.plantId}${c.isSubCard ? ':s' : ''}`).join(',');
+      const idsKey = snap.cards.map((c) => `${c.plantId}${c.isSubCard ? ':s' : c.singleUse ? ':gift' : ''}`).join(',');
       if (idsKey !== this.lastCardIdsKey) {
         this.lastCardIdsKey = idsKey;
         this.rebuildCardButtons(snap);
@@ -447,6 +507,7 @@ export class BattleHud {
           const pct = Math.max(0, Math.min(100, (c.cooldownLeft / c.cooldownTotal) * 100));
           item.cdEl.style.height = `${pct.toFixed(1)}%`;
           item.cdEl.style.display = 'block';
+          setText(item.secondsEl, String(Math.ceil(c.cooldownLeft)));
         } else {
           item.cdEl.style.height = '0%';
           item.cdEl.style.display = 'none';
@@ -474,8 +535,7 @@ export class BattleHud {
       this.gloveImgEl.src = targetGloveSrc;
     }
     if (snap.gloveHoldingPlantId !== null) {
-      const p = assets.getPlant(snap.gloveHoldingPlantId);
-      const src = `assets/portraits/plants/${p?.portrait ?? `p_${snap.gloveHoldingPlantId}.webp`}`;
+      const src = assets.getPlantPortraitUrl(snap.gloveHoldingPlantId) ?? `assets/portraits/plants/p_${snap.gloveHoldingPlantId}.webp`;
       if (!this.gloveHeldEl.src.endsWith(src)) this.gloveHeldEl.src = src;
       this.gloveHeldEl.style.display = 'block';
     } else if (snap.gloveHoldingZombieId !== null) {
@@ -506,8 +566,7 @@ export class BattleHud {
     this.wheelbarrowBtn.classList.toggle('has-stored', snap.wheelbarrowStoredPlantId !== null);
     this.wheelbarrowLblEl.classList.toggle('stored', snap.wheelbarrowStoredPlantId !== null);
     if (snap.wheelbarrowStoredPlantId !== null) {
-      const p = assets.getPlant(snap.wheelbarrowStoredPlantId);
-      const src = `assets/portraits/plants/${p?.portrait ?? `p_${snap.wheelbarrowStoredPlantId}.webp`}`;
+      const src = assets.getPlantPortraitUrl(snap.wheelbarrowStoredPlantId) ?? `assets/portraits/plants/p_${snap.wheelbarrowStoredPlantId}.webp`;
       if (!this.wheelbarrowHeldEl.src.endsWith(src)) this.wheelbarrowHeldEl.src = src;
       this.wheelbarrowHeldEl.style.display = 'block';
       setText(this.wheelbarrowCdEl, '');
@@ -521,7 +580,7 @@ export class BattleHud {
     this.fertilizerBtn.classList.toggle('active', snap.fertilizerActive);
     this.fertilizerBtn.classList.toggle('cooling', snap.fertilizerCharges <= 0);
     setText(this.fertilizerCountEl, `×${snap.fertilizerCharges}`);
-    if (snap.fertilizerCharges >= 5) {
+    if (snap.fertilizerNextSec <= 0) {
       this.fertilizerTimerEl.style.display = 'none';
     } else {
       this.fertilizerTimerEl.style.display = 'inline-block';
@@ -530,7 +589,18 @@ export class BattleHud {
 
     let hintText = '';
     let hintBtn = '';
-    if (snap.shovelActive) {
+    const prevTrackSlot = this.trackSlot;
+    this.trackSlot = -1;
+    this.trackFertilizer = false;
+    if (snap.gold?.active) {
+      hintText = snap.gold.targets.length
+        ? '点价格升级或开大' + (snap.gold.storedSun ? `　已存 ${snap.gold.storedSun} 阳光` : snap.gold.free ? '　沙盒免费' : '　每花 500 返 25 阳光')
+        : '金盏花叠在卷心菜投手上，可合成银卷心菜投手';
+      hintBtn = '取消';
+    } else if (snap.aimingName) {
+      hintText = `${snap.aimingName}　点击草坪选择落点`;
+      hintBtn = '取消';
+    } else if (snap.shovelActive) {
       hintText = '铲子：点击草坪上的植物将其铲除';
       hintBtn = '取消';
     } else if (snap.gloveActive && snap.gloveHoldingName) {
@@ -553,11 +623,67 @@ export class BattleHud {
       hintText = '手推车：点击 1 株植物暂存车内（不触发亡语，放下时重置冷却）';
       hintBtn = '取消';
     } else if (snap.fertilizerActive) {
-      hintText = '肥料：点击有植物的格子恢复满血、解冻并立即结束蓄力/消化冷却';
+      hintText = usesPresetCardsOnly(this.deps.config) ? '本关施肥可回血、解冻并结束蓄力。'
+        : '可升级坚果、地刺、睡莲、大喷菇和相邻的两株玉米投手，或回血解冻、结束蓄力。';
+      hintBtn = '取消';
+    } else if (snap.selectedCardIndex >= 0) {
+      const seeds = snap.conveyorMode || snap.maliangMode ? snap.conveyorCards : snap.cards;
+      const card = seeds[snap.selectedCardIndex];
+      const name = card ? assets.getPlant(card.plantId)?.name : '';
+      const action = card?.plantId === 245 ? '点击主位植物，模仿它的卡片'
+        : card?.plantId === 28 && this.tracked?.cornPair ? '同一行左右相邻种两株，留好两个位置'
+        : card?.plantId === 1120 && this.deps.config.adventureIndex ? '叠在同行相邻的两株玉米投手上'
+        : card?.plantId === 244 ? '按图鉴种好相邻三格，再点中间一株'
+        : card?.plantId === 254 ? '种在射手前，吸收 6 发子弹换阳光和肥料'
+        : card?.plantId === 253 ? '每 30 秒变身，融合后定型'
+        : snap.potFusion ? '点击金框升级花盆' : snap.potFusion === false
+        ? '种在盆上，或选择融合花盆' : '点空地种植，点金框融合';
+      hintText = snap.izMode ? '在红线右侧投放僵尸' : `${name ?? ''}　${action}`;
       hintBtn = '取消';
     } else if (snap.timeStopActive) {
       hintText = '时停已开启（全局 0.2 倍慢速，便于精细融合操作）';
       hintBtn = '关闭时停';
+    } else if (this.tracked && snap.phase === 'playing') {
+      const plan = this.tracked;
+      const step = this.deps.board.nextFusionStep(plan);
+      const seed = plan.seeds[step];
+      this.trackPot = step === 1 && plan.seeds[0] === 27;
+      // Keep costs consistent with the guide. A ready, double-price copy
+      // should never silently override a cooling regular packet.
+      const main = snap.cards.findIndex(c => c.plantId === seed && !c.isSubCard);
+      this.trackFertilizer = step === plan.fertilizerStep;
+      this.trackSlot = this.trackFertilizer ? -1 : main >= 0 ? main : snap.cards.findIndex(c => c.plantId === seed);
+      const card = snap.cards[this.trackSlot];
+      if (card || this.trackFertilizer) {
+        hintText = `${assets.getPlant(plan.result)!.name}　${step + 1}/${plan.seeds.length}`;
+        hintBtn = '取消追踪';
+        const cooldown = card ? card.cooldownLeft : snap.fertilizerCharges > 0 ? 0 : snap.fertilizerNextSec;
+        const ready = card ? card.affordable : snap.fertilizerCharges > 0;
+        const status = cooldown > 0.05 ? ` · ${Math.ceil(cooldown)}s`
+          : !ready ? (card ? ` · 差${card.cost - snap.sun}阳光` : ' · 已用完') : ' ›';
+        setText(this.trackLabel, (card ? assets.getPlant(seed)!.name : '施肥') + status);
+        const url = card ? assets.getPlantPortraitUrl(seed) : 'assets/ui/modes/fertilizer_lv2.webp';
+        if (url && this.trackIcon.getAttribute('src') !== url) this.trackIcon.src = url;
+        this.trackBtn.classList.toggle('ready', ready);
+      }
+    } else if (snap.phase === 'playing' && !snap.wave && this.deps.config.adventureIndex) {
+      const scene = this.deps.config.scene;
+      hintText = scene.roof ? '左侧已放好一列花盆。选卡后可以种在盆上，也可以融合花盆。'
+        : scene.fog ? '先种向日葵。海蘑菇可以直接种在水里。'
+        : scene.pool ? '水面先种睡莲，再叠种陆地植物。'
+        : scene.night ? '夜晚没有天降阳光。先种向日葵，用小喷菇守住前线。'
+        : this.deps.config.adventureIndex === 1 && !snap.fusions ? '先在中路种向日葵，再往同一格种豌豆射手。' : '';
+    }
+    if (this.trackSlot !== prevTrackSlot) {
+      this.cardEls[prevTrackSlot]?.btn.classList.remove('recipe-next');
+      this.cardEls[this.trackSlot]?.btn.classList.add('recipe-next');
+    }
+    this.fertilizerBtn.classList.toggle('recipe-next', this.trackFertilizer);
+    this.trackBtn.style.display = this.trackSlot < 0 && !this.trackFertilizer ? 'none' : 'inline-flex';
+    this.potBtn.style.display = snap.potFusion === null ? 'none' : 'inline-flex';
+    if (snap.potFusion !== null) {
+      setText(this.potBtn, snap.potFusion ? '正常种植' : '融合花盆');
+      this.potBtn.setAttribute('aria-pressed', String(snap.potFusion));
     }
     if (hintText) {
       setText(this.toolHintTextEl, hintText);
@@ -576,6 +702,7 @@ export class BattleHud {
       this.maLiangPad.updateInk(snap.maliangInk);
     }
 
+    this.toastContainer.classList.toggle('beside-boss', Boolean(snap.activeBoss));
     if (snap.activeBoss) {
       this.bossBarEl.style.display = 'flex';
       const bossSrc = `assets/portraits/zombies/${snap.activeBoss.portrait}`;
@@ -622,6 +749,13 @@ export class BattleHud {
     const pct = Math.round(snap.waveProgress * 100);
     this.waveFillEl.style.width = `${pct}%`;
     this.waveHeadEl.style.right = `${Math.max(4, pct * 1.1)}px`;
+    this.nextWaveBtn.style.display = snap.nextWaveSec === null ? 'none' : 'inline-flex';
+    this.nextWaveBtn.disabled = snap.rushReward === null;
+    if (snap.nextWaveSec !== null) {
+      const time = `${snap.nextWaveSec}s`;
+      setText(this.nextWaveBtn, snap.rushReward !== null ? `提前 ${time} +${snap.rushReward}`
+        : `${snap.wave ? '下波' : '首波'} ${time}`);
+    }
 
     if (snap.izMode) {
       setText(this.waveTextEl, `大脑 ${snap.izBrainsLeft}/${snap.izBrainsTotal}`);
@@ -672,7 +806,7 @@ export class BattleHud {
         btn.title = `${p?.name ?? ''} (传送带免阳光)`;
         btn.innerHTML = `
           <img class="pkt-frame" src="${frame}" alt="" />
-          <img class="pkt-portrait" src="assets/portraits/plants/${p?.portrait ?? `p_${c.plantId}.webp`}" alt="" />
+          <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(c.plantId) ?? `assets/portraits/plants/p_${c.plantId}.webp`}" alt="" />
         `;
         btn.addEventListener('click', () => {
           const curIdx = this.deps.board
@@ -697,7 +831,7 @@ export class BattleHud {
       const z = assets.getZombie(c.zombieId);
       const btn = document.createElement('button');
       btn.className = 'bh-iz-card';
-      btn.title = `${z?.name ?? ''} (${c.cost} 阳光) [${idx < 9 ? idx + 1 : 0}]`;
+      btn.title = `${z?.name ?? ''} (${c.cost} 阳光) [${SLOT_KEYS[idx] ?? ''}]`;
       btn.innerHTML = `
         <img class="iz-frame" src="assets/ui/almanac_zombie_window.webp" alt="" />
         <img class="iz-port" src="assets/portraits/zombies/${z?.portrait || `z_${c.zombieId}.webp`}" alt="" />
@@ -718,14 +852,15 @@ export class BattleHud {
       const frame = getCardFrameUrl(p, sceneStyle);
       const btn = document.createElement('button');
       btn.className = `pvz-packet in-hud${c.isSubCard ? ' sub-card' : ''}`;
-      btn.title = `${p?.name ?? ''}${c.isSubCard ? ' [副卡]' : ''} (${c.cost}) [${idx < 9 ? idx + 1 : 0}]`;
+      btn.title = `${p?.name ?? ''}${c.isSubCard ? ' [副卡]' : ''} (${c.cost}) [${SLOT_KEYS[idx] ?? ''}]`;
       btn.innerHTML = `
         <img class="pkt-frame" src="${frame}" alt="" />
-        <img class="pkt-portrait" src="assets/portraits/plants/${p?.portrait ?? `p_${c.plantId}.webp`}" alt="" />
-        ${c.isSubCard ? '<span class="pkt-sub-badge">副</span>' : ''}
+        <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(c.plantId) ?? `assets/portraits/plants/p_${c.plantId}.webp`}" alt="" />
+        ${c.isSubCard ? '<span class="pkt-sub-badge">副</span>' : c.singleUse ? '<span class="pkt-sub-badge">一次</span>' : ''}
         <span class="pkt-cost">${c.cost}</span>
         <div class="bh-card-shadow"></div>
         <div class="bh-card-cd"></div>
+        <span class="bh-card-seconds"></span>
         <div class="bh-card-flash"></div>
       `;
       btn.addEventListener('click', () => this.deps.board.setSelectedCard(idx));
@@ -733,21 +868,51 @@ export class BattleHud {
       this.cardEls.push({
         btn,
         cdEl: btn.querySelector('.bh-card-cd')!,
+        secondsEl: btn.querySelector('.bh-card-seconds')!,
         wasCooling: c.cooldownLeft > 0.05 && c.cooldownTotal > 0,
         plantId: c.plantId,
       });
     });
   }
 
+  get trackedPlan(): FusionPlan | undefined {
+    return this.tracked;
+  }
+
+  trackFusion(plan?: FusionPlan): void {
+    this.tracked = plan;
+  }
+
   showFusionToast(parentA: PlantDef, parentB: PlantDef, result: PlantDef): void {
+    if (this.deps.config.adventureIndex && !this.knownFusions.has(result.id)) {
+      this.knownFusions.add(result.id);
+      this.discoveries.push(result.id);
+    }
+    const complete = this.tracked?.result === result.id;
+    if (complete) this.trackFusion();
     const el = document.createElement('div');
-    el.className = 'bh-toast';
-    el.innerHTML = `✨ 融合成功：<span>${escHtml(parentA.name)}</span> + <span>${escHtml(parentB.name)}</span> → <strong>${escHtml(result.name)}</strong>`;
+    el.className = 'bh-toast bh-fusion';
+    const note = result.id === 1120 ? '玉米投手' : result.id === parentB.id ? '升级' : escHtml(parentB.name);
+    el.innerHTML = `<img src="${assets.getPlantPortraitUrl(result.id)}" alt="" />
+      <div><strong>${complete ? '✓ ' : ''}${escHtml(result.name)}</strong><small>${escHtml(parentA.name)} + ${note}</small></div>`;
+    this.pushToast(el, 2100);
+  }
+
+  showHint(message: string): void {
+    this.toastContainer.querySelector('.bh-hint')?.remove();
+    const el = document.createElement('div');
+    el.className = 'bh-toast bh-hint';
+    el.textContent = message;
+    this.pushToast(el, 1450);
+  }
+
+  private pushToast(el: HTMLElement, ms: number): void {
+    if (this.toastContainer.childElementCount >= 2) this.toastContainer.firstElementChild?.remove();
     this.toastContainer.appendChild(el);
     setTimeout(() => {
       el.classList.add('fade-out');
       setTimeout(() => el.remove(), 350);
-    }, 2400);
+    }, ms);
   }
 
   private showBuffsModal(): void {
@@ -779,39 +944,10 @@ export class BattleHud {
   }
 
   private showToolsHelpModal(): void {
-    const unlocked = this.deps.board.getSnapshot().unlockedTools;
-    const badge = (id: BattleToolId) =>
-      unlocked[id]
-        ? '<span class="th-status ok">已解锁</span>'
-        : `<span class="th-status locked">未解锁 · ${escHtml(TOOL_UNLOCK_RULES[id].hint)}</span>`;
-    const wbCdSec = this.deps.config.wheelbarrowCooldown ?? 30;
-    this.modalHost.innerHTML = `
-      <div class="pvz-modal-backdrop">
-        <div class="pvz-tomb-dialog">
-          <img class="pvz-tomb-bg" src="assets/ui/options_menuback.webp" alt="" />
-          <div class="pvz-tomb-inner">
-            <div class="pvz-tomb-hdr">战斗工具与解锁说明</div>
-            <div class="help-text">
-              <p><strong>铲子 (Q)</strong> ${badge('shovel')}：铲除场上植物，无冷却。</p>
-              <p><strong>植物 / 僵尸手套 (E · 点「植手⇄」或 V 切换)</strong> ${badge('glove')}：移动植物（密植/载体/飞行类仅 1/3 冷却）或抓取普通/魅惑僵尸换行（首领免疫，冷却 30s / 魅惑 15s）。</p>
-              <p><strong>肥料 (F)</strong> ${badge('fertilizer')}：每 70 秒自动补充 1 袋（上限 5），恢复本格满血、解冻并立即结束地雷/吞咽/磁石等蓄力冷却。</p>
-              <p><strong>大锤 (H)</strong> ${badge('hammer')}：60 秒冷却，对小范围僵尸造成百万重击（首领 5000）。</p>
-              <p><strong>手推车 (B)</strong> ${badge('wheelbarrow')}：暂存 1 株植物进车内且不触发生成/亡语；再次放下时保留血量并重置技能冷却，进入 ${wbCdSec} 秒冷却（不能收纳机械坚果）。</p>
-              <p><strong>时停 (T)</strong> <span class="th-status ok">初始解锁</span>：切换全局 0.2 倍慢速，方便精准操作与极限融合。</p>
-              <p><strong>其它快捷</strong>：<code>1-9/0</code> 选卡 · <code>Space</code> 暂停 · <code>右键</code> 取消选中。</p>
-            </div>
-            <button class="pvz-tomb-done-btn" id="thm-resume">
-              <img src="assets/ui/options_backtogame.webp" data-base="assets/ui/options_backtogame.webp" data-hl="assets/ui/options_backtogame_hl.webp" alt="返回游戏" />
-              <span>返回游戏</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    `;
-    bindHoverImages(this.modalHost);
-    this.modalHost.querySelector('#thm-resume')?.addEventListener('click', () => {
+    const { board, config } = this.deps;
+    mountBattleBook(this.modalHost, config, board.getSnapshot(), this.tracked, plan => this.trackFusion(plan), () => {
       this.modalHost.innerHTML = '';
-      this.deps.board.setPaused(false);
+      board.setPaused(false);
     });
   }
 
@@ -936,10 +1072,14 @@ export class BattleHud {
 
   showEndModal(
     won: boolean,
-    stats: { kills: number; fusions: number; elapsedSec: number; wavesCleared: number },
+    stats: BattleStats,
     newlyUnlocked: number[] = [],
     newlyUnlockedTools: BattleToolId[] = [],
   ): void {
+    if (this.deps.config.adventureIndex) {
+      showAdventureResults(this.modalHost, this.deps, won, stats, newlyUnlocked, newlyUnlockedTools, this.discoveries, this.previousGoals);
+      return;
+    }
     const isIz = this.deps.config.mode === 'iz';
     const isVase = this.deps.config.mode === 'vasebreaker';
     const hdr = isIz
@@ -972,7 +1112,7 @@ export class BattleHud {
                 .map((pid) => {
                   const p = assets.getPlant(pid);
                   if (!p) return '';
-                  return `<div class="bh-unlock-item"><img src="assets/portraits/plants/${p.portrait}" alt="${escHtml(p.name)}" /><span>${escHtml(p.name)}</span></div>`;
+                  return `<div class="bh-unlock-item"><img src="${assets.getPlantPortraitUrl(p.id)}" alt="${escHtml(p.name)}" /><span>${escHtml(p.name)}</span></div>`;
                 })
                 .join('')}
               ${newlyUnlockedTools

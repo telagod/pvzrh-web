@@ -186,7 +186,7 @@ export class TravelMode {
             .map((pid) => {
               const p = assets.getPlant(pid);
               if (!p) return '';
-              return `<div class="trv-ult-item" title="${escHtml(p.name)}"><img src="assets/portraits/plants/${p.portrait}" alt="" /><span>${escHtml(p.name)}</span></div>`;
+              return `<div class="trv-ult-item" title="${escHtml(p.name)}"><img src="${assets.getPlantPortraitUrl(p.id)}" alt="" /><span>${escHtml(p.name)}</span></div>`;
             })
             .join('')
         : '<span class="trv-empty-txt">尚未在旅行商店购入究极配方</span>';
@@ -238,8 +238,7 @@ export class TravelMode {
       <div class="trv-grid">
         ${stages
           .map((s) => {
-            const p = assets.getPlant(s.iconPlantId);
-            const icon = p?.portrait ? `assets/portraits/plants/${p.portrait}` : 'assets/portraits/plants/p_0.webp';
+            const icon = assets.getPlantPortraitUrl(s.iconPlantId) ?? 'assets/portraits/plants/p_0.webp';
             const done = cleared.has(s.config.levelKey);
             return `
               <button class="trv-stage-card ${done ? 'cleared' : ''}" data-trv-launch="${escHtml(s.config.levelKey)}" title="${escHtml(s.config.tips ?? '')}">
@@ -337,7 +336,7 @@ export class TravelMode {
           ${shuffled
             .map((b: TravelBuffDef) => {
               const icon = b.iconPlantId !== undefined
-                ? `assets/portraits/plants/${assets.getPlant(b.iconPlantId)?.portrait ?? 'p_0.webp'}`
+                ? assets.getPlantPortraitUrl(b.iconPlantId) ?? 'assets/portraits/plants/p_0.webp'
                 : `assets/portraits/zombies/${assets.getZombie(b.iconZombieId ?? 0)?.portrait ?? 'z_0.webp'}`;
               return `
                 <button class="trv-choice-card ${kind}" data-pick-buff="${b.id}">
@@ -416,10 +415,10 @@ export class TravelMode {
               .map((b) => {
                 const owned = trv.plantBuffs.includes(b.id);
                 const cost = Math.round((b.shopCost ?? 1000) * priceScale);
-                const port = assets.getPlant(b.iconPlantId ?? 901)?.portrait ?? 'p_901.webp';
+                const port = assets.getPlantPortraitUrl(b.iconPlantId ?? 901) ?? 'assets/portraits/plants/p_901.webp';
                 return `
                   <button class="trv-store-item ${owned ? 'owned' : ''}" data-buy-buff="${b.id}" data-cost="${cost}" ${owned ? 'disabled' : ''}>
-                    <img src="assets/portraits/plants/${port}" alt="" />
+                    <img src="${port}" alt="" />
                     <div class="trv-si-info">
                       <strong>${escHtml(b.name)}</strong>
                       <span>${escHtml(b.desc)}</span>
@@ -442,7 +441,7 @@ export class TravelMode {
               const cost = Math.round(u.baseCost * priceScale);
               return `
                 <button class="trv-store-item ${owned ? 'owned' : ''}" data-buy-ult="${u.plantId}" data-cost="${cost}" ${owned ? 'disabled' : ''}>
-                  <img src="assets/portraits/plants/${p.portrait}" alt="" />
+                  <img src="${assets.getPlantPortraitUrl(p.id)}" alt="" />
                   <div class="trv-si-info">
                     <strong>${escHtml(p.name)}</strong>
                     <span>${escHtml(u.tagline)}</span>

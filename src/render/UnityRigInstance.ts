@@ -1,11 +1,12 @@
 import { Container, RenderLayer, Sprite } from 'pixi.js';
 import type { LoadedRig, RigData, RigNode } from '../types/game';
 
-export type RigPartGroup = 'armor1' | 'armor2' | 'head' | 'arm';
+export type RigPartGroup = 'armor1' | 'armor2' | 'head' | 'arm' | 'passenger' | 'pogo';
 
 export interface RigVisualState {
   flash?: number;
   chilled?: boolean;
+  hot?: boolean;
   frozen?: boolean;
   poisoned?: boolean;
   hypno?: boolean;
@@ -17,8 +18,27 @@ const ARMOR2_RE = /(?:^|_)(?:screendoor|paper|newspaper|shield|door|ladder|trash
 const HEAD_RE = /(?:head|jaw|hair|glasses|pupils|eyebrow|tooth|ear|nose|eye)/i;
 const ARM_RE = /(?:outerarm|rightarm|leftarm)/i;
 
-const GROUP_BITS: Record<RigPartGroup, number> = { armor1: 1, armor2: 2, head: 4, arm: 8 };
+const GROUP_BITS: Record<RigPartGroup, number> = { armor1: 1, armor2: 2, head: 4, arm: 8, passenger: 16, pogo: 32 };
 const rigGroups = new WeakMap<RigData, Uint8Array>();
+const healthFrames = new WeakMap<RigData, number[]>();
+const DAMAGE_SETS = [
+  ['wallnut_body', 'wallnut_cracked1', 'wallnut_cracked2'],
+  ['tnf1', 'tnf2', 'tnf3'],
+  ['pumpkin_damage0', 'pumpkin_damage1', 'pumpkin_damage2'],
+  ['potatomine_body', 'potatomine_body2', 'potatomine_body3'],
+];
+
+/** Use only complete sets. Some hybrids put unrelated parts under the same names. */
+function getHealthFrames(data: RigData): number[] {
+  let frames = healthFrames.get(data);
+  if (!frames) {
+    const ids = new Map(data.nodes.map(n => [n.name.toLowerCase(), n.id]));
+    const set = DAMAGE_SETS.find(names => names.every(name => ids.has(name)));
+    frames = set?.map(name => ids.get(name)!) ?? [];
+    healthFrames.set(data, frames);
+  }
+  return frames;
+}
 
 function classifyNodeGroups(nodeName: string): number {
   let groups = 0;
@@ -36,6 +56,8 @@ function classifyNodeGroups(nodeName: string): number {
   if (ARM_RE.test(nodeName)) {
     groups |= GROUP_BITS.arm;
   }
+  if (/^Zombie_imp_/i.test(nodeName)) groups |= GROUP_BITS.passenger;
+  if (/^Zombie_pogo_stick/i.test(nodeName)) groups |= GROUP_BITS.pogo;
   return groups;
 }
 
@@ -67,8 +89,11 @@ export class UnityRigInstance {
   private readonly isShadow: boolean[];
   private readonly nodeGroups: Uint8Array;
   private hiddenGroups = 0;
+  private shadowVisible = true;
   private readonly appliedSp: number[];
   private readonly appliedAl: number[];
+  private readonly healthFrames: number[];
+  private wear = -1;
   private shootCursor = 0;
 
   private visualTint = 0xffffff;
@@ -93,6 +118,7 @@ export class UnityRigInstance {
     this.baseTints = new Array<number>(count).fill(0xffffff);
     this.isShadow = new Array<boolean>(count).fill(false);
     this.nodeGroups = getNodeGroups(rig.data);
+    this.healthFrames = getHealthFrames(rig.data);
     this.appliedSp = new Array<number>(count).fill(-2);
     this.appliedAl = new Array<number>(count).fill(-1);
 
@@ -114,7 +140,7 @@ export class UnityRigInstance {
       this.nodeContainers[i] = nc;
 
       const nm = n.name || '';
-      const shadowFlag = nm.toLowerCase() === 'shadow';
+      const shadowFlag = /^(?:real)?shadow$/i.test(nm);
       this.isShadow[i] = shadowFlag;
 
       const baseTint = n.tint !== undefined ? n.tint : 0xffffff;
@@ -164,10 +190,20 @@ export class UnityRigInstance {
     nc.rotation = -rot;
     nc.scale.set(sx * fyRot, sy);
 
-    nc.visible = Boolean(active) && (this.nodeGroups[nid] & this.hiddenGroups) === 0;
+    const healthFrame = this.wear >= 0 ? this.healthFrames.indexOf(nid) : -1;
+    nc.visible = (healthFrame >= 0 ? healthFrame === this.wear : Boolean(active))
+      && (this.nodeGroups[nid] & this.hiddenGroups) === 0;
 
     if (this.nodeSprites[nid]) {
       this.applySpriteFrame(nid, spIdx, alpha);
+    }
+  }
+
+  setDamageStage(stage: number): void {
+    if (this.destroyed || !this.healthFrames.length || stage === this.wear) return;
+    this.wear = stage;
+    for (let i = 0; i < this.healthFrames.length; i++) {
+      this.nodeContainers[this.healthFrames[i]].visible = i === stage;
     }
   }
 
@@ -198,7 +234,7 @@ export class UnityRigInstance {
       const sy = (n.fy ? -1 : 1) * (ppu / spMeta.ppu);
       sprite.scale.set(sx, sy);
     }
-    sprite.visible = alpha > 0.01;
+    sprite.visible = alpha > 0.01 && (this.shadowVisible || !this.isShadow[nid]);
 
     const effAlpha = this.isShadow[nid] ? alpha : alpha * this.visualAlpha;
     if (Math.abs(this.appliedAl[nid] - effAlpha) > 0.005) {
@@ -233,6 +269,8 @@ export class UnityRigInstance {
       tint = 0x7dd3fc;
     } else if (state.chilled) {
       tint = 0x93c5fd;
+    } else if (state.hot) {
+      tint = 0xff9b64;
     } else if (state.poisoned) {
       tint = 0xc084fc;
     } else if (state.hypno) {
@@ -243,6 +281,7 @@ export class UnityRigInstance {
     if (tint === this.visualTint && Math.abs(alpha - this.visualAlpha) < 0.005) {
       return;
     }
+    const prevAlpha = this.visualAlpha;
     this.visualTint = tint;
     this.visualAlpha = alpha;
 
@@ -252,15 +291,21 @@ export class UnityRigInstance {
         continue;
       }
       sp.tint = tint === 0xffffff ? this.baseTints[i] : multiplyTint(this.baseTints[i], tint);
-      this.appliedAl[i] = -1;
+      // Bones without animation channels may never get another pose update.
+      if (alpha !== prevAlpha && this.appliedAl[i] >= 0) {
+        const opacity = prevAlpha > 0 ? this.appliedAl[i] / prevAlpha : this.rig.data.nodes[i].al;
+        this.appliedAl[i] = opacity * alpha;
+        sp.alpha = this.appliedAl[i];
+      }
     }
   }
 
   /** Hides or shows the rig's ground shadow node. */
   setShadowVisible(visible: boolean): void {
+    this.shadowVisible = visible;
     for (let i = 0; i < this.isShadow.length; i++) {
       if (this.isShadow[i] && this.nodeSprites[i]) {
-        this.nodeSprites[i]!.visible = visible;
+        this.nodeSprites[i]!.visible = visible && this.appliedSp[i] >= 0 && this.appliedAl[i] > 0.01;
       }
     }
   }
@@ -269,12 +314,12 @@ export class UnityRigInstance {
    * Computes muzzle offset in local world pixels relative to `this.container` `(0, 0)`,
    * cycling through `shootNodes` when plants have multiple mouths/barrels.
    */
-  getShootOffset(): { dx: number; dy: number } {
+  getShootOffset(index?: number): { dx: number; dy: number } {
     const sns = this.rig.data.shootNodes;
     if (!sns || sns.length === 0) {
       return { dx: 26, dy: -42 };
     }
-    const nid = sns[this.shootCursor % sns.length];
+    const nid = sns[(index ?? this.shootCursor) % sns.length];
     this.shootCursor++;
     const nc = this.nodeContainers[nid];
     if (!nc) {

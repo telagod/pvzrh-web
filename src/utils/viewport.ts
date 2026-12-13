@@ -1,3 +1,7 @@
+/** Logical playfield size shared by the menu, garden, HUD and battle renderer. */
+export const VIEW_W = 1066;
+export const VIEW_H = 600;
+
 /** Returns true when mobile portrait viewport is CSS-rotated 90deg clockwise into landscape. */
 export function isForceLandscape(): boolean {
   return typeof document !== 'undefined' && document.body.classList.contains('force-landscape');

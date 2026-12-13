@@ -74,6 +74,7 @@ function makeDefaultProfile(name = '戴夫的邻居', now = Date.now()): SavePro
     name,
     advLevel: 1,
     classicAdventureCleared: false,
+    classicGoals: {},
     starMainCleared: [],
     starSubCleared: [],
     clearedChallenges: [],
@@ -146,6 +147,7 @@ function normalizeStore(parsed: Partial<SaveStore> | null, now: number): SaveSto
         ...v,
         name: v?.name || k,
         classicAdventureCleared: v?.classicAdventureCleared === true,
+        classicGoals: v?.classicGoals && typeof v.classicGoals === 'object' ? v.classicGoals : {},
         advLevel: v?.classicAdventureCleared === true ? 45 : Math.max(1, Math.min(45, Math.floor(Number(v?.advLevel) || 1))),
         unlockedPlants: unlocked,
         discoveredFusions: disc,
@@ -237,6 +239,7 @@ function applyChange(store: SaveStore, { name, at, action }: SaveChange): void {
       break;
     case 'adventure':
       profile.advLevel = Math.max(profile.advLevel, Math.min(45, action.id + 1));
+      if (action.goals) profile.classicGoals[action.id] = (profile.classicGoals[action.id] ?? 0) | action.goals;
       if (action.id === 45) profile.classicAdventureCleared = true;
       break;
     case 'explore':
@@ -365,11 +368,15 @@ class SaveManager {
   }
 
   recordFusion(id: number): void {
+    // The same fusion can happen dozens of times in one fight. Don't
+    // reread and serialize the whole journal for a discovery we have saved.
+    const profile = this.current;
+    if (!this.unsaved.length && profile.discoveredFusions.includes(id) && profile.unlockedPlants.includes(id)) return;
     this.commit({ kind: 'fusion', id });
   }
 
-  recordAdventureWin(id: number): void {
-    this.commit({ kind: 'adventure', id });
+  recordAdventureWin(id: number, goals = 0): void {
+    this.commit({ kind: 'adventure', id, goals });
   }
 
   recordStarMainWin(id: string): void {

@@ -1,19 +1,18 @@
 import './styles.css';
 import { assets } from './assets/AssetLoader';
 import { audio } from './audio/AudioManager';
-import { BoardEngine } from './engine/BoardEngine';
-import { fusionSystem } from './engine/FusionSystem';
+import type { BoardEngine, BattleHud, SeedChooser } from './battle';
+import type { FusionPlan } from './engine/FusionPlans';
+import { goalsForWin } from './engine/AdventureGoals';
 import { clampDifficulty } from './save/difficulty';
 import { saveManager } from './save/SaveManager';
 import type { BattleToolId, BoardConfig, DeckSlot, ScreenId } from './types/game';
 import type { Almanac } from './ui/Almanac';
-import { BattleHud } from './ui/BattleHud';
 import type { LevelTab } from './ui/LevelSelect';
 import { LoadingOverlay } from './ui/LoadingOverlay';
 import { MainMenu } from './ui/MainMenu';
-import { SeedChooser } from './ui/SeedChooser';
 import { getTowerDefenseLevels } from './ui/towerCatalog';
-import { tryLockLandscape } from './utils/viewport';
+import { tryLockLandscape, VIEW_W } from './utils/viewport';
 import {
   buildIzBoardConfig,
   buildRecommendedDeck,
@@ -23,6 +22,9 @@ import {
   getStarryAdventureChapters,
   getVasebreakerLevels,
 } from './ui/levelsCatalog';
+
+type BattleOrigin = { launchedFromMenu?: boolean };
+type RetrySetup = { deck: DeckSlot[]; tracked?: FusionPlan };
 
 class PvzWebApp {
   private readonly stageShell = document.getElementById('stage-shell')!;
@@ -74,8 +76,8 @@ class PvzWebApp {
       document.body.classList.toggle('force-landscape', isPortrait && isTouchPhone);
 
       const updateUiVar = () => {
-        const w = this.stageShell.clientWidth || 1066;
-        this.stageShell.style.setProperty('--ui-scale', String(w / 1066));
+        const w = this.stageShell.clientWidth || VIEW_W;
+        this.stageShell.style.setProperty('--ui-scale', String(w / VIEW_W));
       };
       updateUiVar();
       requestAnimationFrame(updateUiVar);
@@ -84,8 +86,8 @@ class PvzWebApp {
     tryLockLandscape();
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => {
-        const w = this.stageShell.clientWidth || 1066;
-        this.stageShell.style.setProperty('--ui-scale', String(w / 1066));
+        const w = this.stageShell.clientWidth || VIEW_W;
+        this.stageShell.style.setProperty('--ui-scale', String(w / VIEW_W));
       }).observe(this.stageShell);
     }
     window.addEventListener('resize', syncScale);
@@ -120,7 +122,7 @@ class PvzWebApp {
       this.activeCleanup = null;
     }
     this.activeBoard = null;
-    if (prevScreen === 'battle' || prevScreen === 'almanac') {
+    if (prevScreen === 'battle' || prevScreen === 'almanac' || prevScreen === 'garden') {
       assets.trimCaches();
     }
   }
@@ -139,7 +141,7 @@ class PvzWebApp {
 
   private async launchNextLevel(
     config: BoardConfig,
-    opts?: { launchedFromMenu?: boolean },
+    opts?: BattleOrigin,
   ): Promise<void> {
     const diff = saveManager.current.difficulty;
     if (config.mode === 'travel' && config.travelMeta?.isRunRound) {
@@ -407,7 +409,7 @@ class PvzWebApp {
     })();
   }
 
-  startBattle(config: BoardConfig, opts?: { launchedFromMenu?: boolean }): void {
+  startBattle(config: BoardConfig, opts?: BattleOrigin, retry?: RetrySetup): void {
     this.teardownCurrent();
     this.screen = 'battle';
     const token = this.navToken;
@@ -418,12 +420,25 @@ class PvzWebApp {
       ratio: 0.03,
     });
 
+    void this.mountBattle(config, token, opts, retry).catch(err => {
+      if (token === this.navToken) {
+        this.loading.showError('关卡加载失败', (err as Error).message, () => this.startBattle(config, opts, retry));
+      }
+    });
+  }
+
+  private async mountBattle(config: BoardConfig, token: number, opts?: BattleOrigin, retry?: RetrySetup): Promise<void> {
+    const { BoardEngine, BattleHud, SeedChooser } = await import('./battle');
+    if (token !== this.navToken) return;
+
     const seedContainer = document.createElement('div');
     const hudContainer = document.createElement('div');
     const almanacOverlayHost = document.createElement('div');
     this.uiRoot.append(hudContainer, seedContainer, almanacOverlayHost);
 
-    let deck: DeckSlot[] = buildRecommendedDeck(config, 10).map((plantId) => ({ plantId }));
+    // Carry only the player's choices across a retry. The board may have added
+    // temporary packets, and the next level must get its own recommendations.
+    let deck: DeckSlot[] = retry?.deck ?? buildRecommendedDeck(config, 10).map(plantId => ({ plantId }));
     let hud: BattleHud | null = null;
     let chooser: SeedChooser | null = null;
 
@@ -434,21 +449,14 @@ class PvzWebApp {
       else this.openLevelSelect(this.resolveOriginTab(config));
     };
 
-    const handleStartBattle = async () => {
-      const deckIds = deck.map((s) => s.plantId);
-      const baseIds = Array.from(new Set([...deckIds, ...config.prePlants.map((p) => p.thePlantType)]));
-      const fusionResults = new Set<number>();
-      for (let i = 0; i < baseIds.length; i++) {
-        for (let j = i; j < baseIds.length; j++) {
-          const resId = fusionSystem.getFusionResult(baseIds[i], baseIds[j]);
-          if (resId !== null) fusionResults.add(resId);
-        }
-      }
-      const uncached = assets.getUncachedPlantRigIds([...deckIds, ...fusionResults]);
+    const handleStartBattle = async (tracked?: FusionPlan) => {
+      // Warm up only the cards that changed in the chooser. The board streams
+      // fusion rigs as soon as a matching tile is highlighted.
+      const uncached = assets.getUncachedPlantRigIds(deck.map((s) => s.plantId));
       if (uncached.length > 0) {
         this.loading.show({
           title: config.title,
-          detail: '正在加载已选植物与融合动画...',
+          detail: '正在加载已选植物动画...',
           ratio: 0.06,
           countText: `0 / ${uncached.length}`,
         });
@@ -459,6 +467,7 @@ class PvzWebApp {
         await this.loading.finish('植物就绪，准备开战！');
       }
       if (token !== this.navToken) return;
+      hud?.trackFusion(tracked);
       board.startBattle();
     };
 
@@ -467,6 +476,7 @@ class PvzWebApp {
       chooser = new SeedChooser(seedContainer, {
         config,
         initialDeck: deck,
+        initialTrack: roundLabel ? undefined : retry?.tracked,
         roundLabel,
         currentSun,
         onDeckChange: (next) => {
@@ -494,6 +504,7 @@ class PvzWebApp {
         }
       },
       onFusionToast: (a, b, r) => hud?.showFusionToast(a, b, r),
+      onHint: message => hud?.showHint(message),
       onEndlessRoundComplete: (nextRound, stats) => {
         mountChooser(`第 ${nextRound} 轮`, stats.sun);
       },
@@ -504,7 +515,7 @@ class PvzWebApp {
           const beforeUnlock = saveManager.getUnlockedPlantSet();
           const beforeTools = saveManager.getUnlockedToolIds();
           saveManager.addCoins(120);
-          if (config.adventureIndex) saveManager.recordAdventureWin(config.adventureIndex);
+          if (config.adventureIndex) saveManager.recordAdventureWin(config.adventureIndex, goalsForWin(stats, config.maxWaves));
           if (config.starMainKey) saveManager.recordStarMainWin(config.starMainKey);
           if (config.starSubKey) saveManager.recordStarSubWin(config.starSubKey);
           if (config.challengeKey) saveManager.recordChallengeWin(config.challengeKey);
@@ -600,7 +611,7 @@ class PvzWebApp {
           this.battleAlmanacOverlay = null;
           hudContainer.inert = false;
           board.setPaused(false);
-        }, undefined, 'plants');
+        }, undefined, 'plants', assets.retainedRigKeys());
         this.battleAlmanacOverlay = overlay;
         await overlay.mount();
       } catch (err) {
@@ -624,7 +635,7 @@ class PvzWebApp {
       customExitLabel,
       onNextLevel: () => void this.launchNextLevel(config, opts),
       onOpenAlmanac: openBattleAlmanac,
-      onRestart: () => this.startBattle(config, opts),
+      onRestart: () => this.startBattle(config, opts, skipChooser ? undefined : { deck, tracked: hud?.trackedPlan }),
       onExitToLevels: () => {
         if (config.mode === 'travel') this.openTravel();
         else if (config.mode === 'abyss') this.openAbyss();
@@ -645,22 +656,12 @@ class PvzWebApp {
       this.uiRoot.innerHTML = '';
     };
 
-    void (async () => {
-      try {
-        await board.init(deck, skipChooser, (r, d, c) => {
-          if (token === this.navToken) this.loading.update(0.03 + r * 0.97, d, c);
-        });
-        if (token !== this.navToken) return;
-        if (!skipChooser) {
-          mountChooser();
-        }
-        await this.loading.finish('关卡素材已就绪', this.uiRoot);
-      } catch (err) {
-        if (token === this.navToken) {
-          this.loading.showError('关卡加载失败', (err as Error).message, () => this.startBattle(config, opts));
-        }
-      }
-    })();
+    await board.init(deck, skipChooser, (r, d, c) => {
+      if (token === this.navToken) this.loading.update(0.03 + r * 0.97, d, c);
+    });
+    if (token !== this.navToken) return;
+    if (!skipChooser) mountChooser();
+    await this.loading.finish('关卡素材已就绪', this.uiRoot);
   }
 
   private exposeDebugHandle(): void {

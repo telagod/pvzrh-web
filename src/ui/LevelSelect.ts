@@ -7,6 +7,7 @@ import {
   formatDifficultyFull,
 } from '../save/difficulty';
 import { saveManager } from '../save/SaveManager';
+import { classicProgress, classicStars } from './AdventureResults';
 import type { BoardConfig, ExploreLevelDef, IzLevelEntry, SaveProfile } from '../types/game';
 import {
   bindHoverImages,
@@ -80,6 +81,7 @@ interface WindowCardSpec {
   starHalo?: boolean;
   useStarStyle?: boolean;
   difficultyStars?: number;
+  classicGoals?: number;
   badgeText?: string;
 }
 
@@ -143,12 +145,11 @@ export class LevelSelect {
 
   private pickPlantIcon(preferredIds: number[], fallbackSeed = 0): string {
     for (const pid of preferredIds) {
-      const p = assets.getPlant(pid);
-      if (p?.portrait) return `assets/portraits/plants/${p.portrait}`;
+      const icon = assets.getPlantPortraitUrl(pid);
+      if (icon) return icon;
     }
     const basePool = [0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 16, 18, 23, 26, 28, 32];
-    const picked = assets.getPlant(basePool[Math.abs(fallbackSeed) % basePool.length]);
-    return `assets/portraits/plants/${picked?.portrait ?? 'p_0.webp'}`;
+    return assets.getPlantPortraitUrl(basePool[Math.abs(fallbackSeed) % basePool.length]) ?? 'assets/portraits/plants/p_0.webp';
   }
 
   private pickZombieIcon(preferredIds: number[]): string {
@@ -194,6 +195,7 @@ export class LevelSelect {
         ${c.badgeText ? `<span class="win-badge">${escHtml(c.badgeText)}</span>` : ''}
         ${c.locked ? '<img class="win-lock" src="assets/ui/lock.webp" alt="锁定" />' : c.cleared ? '<img class="win-trophy" src="assets/ui/minigame_trophy.webp" alt="已通关" />' : ''}
         ${diffStarsHtml}
+        ${c.classicGoals !== undefined && !c.locked ? classicStars(c.classicGoals) : ''}
       </button>
     `;
   }
@@ -720,6 +722,7 @@ export class LevelSelect {
           label: cardLabel,
           title: `${cfg.title}${isVase ? '' : ` (${cfg.maxWaves}波)`}${cfg.tips ? ` — ${formatUnityRichText(cfg.tips)}` : ''}`,
           dataAttr: `data-launch-key="${cfg.levelKey}"`,
+          classicGoals: isClassic ? profile.classicGoals[advNum] ?? 0 : undefined,
           cleared,
           locked: !unlocked,
         });
@@ -729,6 +732,7 @@ export class LevelSelect {
     this.uiRoot.innerHTML = `
       <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
         <div class="ls-chal-arch-title">${grp.title}</div>
+        ${this.challengeGroup === 'classic' ? classicProgress(profile.classicGoals, grp.levels.length) : ''}
         ${cardsHtml}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
@@ -829,7 +833,7 @@ export class LevelSelect {
             return `
               <button class="pvz-packet ls-pair-pkt ${act}" ${attr}="${pid}" title="${escHtml(p.name)}">
                 <img class="pkt-frame" src="${getCardFrameUrl(p)}" alt="" />
-                <img class="pkt-portrait" src="assets/portraits/plants/${p.portrait}" alt="${escHtml(p.name)}" />
+                <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(p.id)}" alt="${escHtml(p.name)}" />
                 <span class="pkt-cost">${p.cost}</span>
               </button>
             `;

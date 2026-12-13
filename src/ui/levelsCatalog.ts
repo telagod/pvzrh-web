@@ -1,5 +1,6 @@
 import { assets } from '../assets/AssetLoader';
 import { fusionSystem } from '../engine/FusionSystem';
+import { exploreLayout } from '../engine/ExploreLayout';
 import { isNormalCard } from '../save/plantUnlocks';
 import { saveManager } from '../save/SaveManager';
 import type {
@@ -110,6 +111,18 @@ function makeSceneConfig(
   };
 }
 
+/** Give the first column a foundation so the roof can support all five
+ * lanes while the first purchased pots are still cooling down. */
+function campaignOpening(chapter: number, stage: number): Pick<BoardConfig, 'initialSun' | 'prePlants'> {
+  const initialSun = chapter === 1 ? (stage === 2 ? 175 : 150)
+    : chapter === 2 ? (stage <= 3 ? 225 : stage <= 5 ? 250 : 275)
+    : chapter === 3 ? 175 : chapter === 5 ? 200 : 250;
+  const prePlants = chapter === 5
+    ? Array.from({ length: 5 }, (_, theRow) => ({ theRow, theColumn: 0, thePlantType: 27 }))
+    : [];
+  return { initialSun, prePlants };
+}
+
 /**
  * Authentic Starry Adventure campaign (`AdvantureMenu`):
  * 6 chapters × (6 Main Stages + 6 Side Quests) = 72 stages.
@@ -177,7 +190,7 @@ export function getStarryAdventureChapters(difficulty: number): StarryChapterSpe
         [0, 2, 4, 17, 19],
         [0, 2, 4, 17, 19],
         [0, 2, 4, 17, 19, 20],
-        [0, 2, 4, 7, 17, 19, 25],
+        [0, 2, 4, 7, 17, 19, 13],
         [0, 2, 4, 7, 17, 19, 20, 35],
       ],
       subSpecs: [
@@ -195,8 +208,8 @@ export function getStarryAdventureChapters(difficulty: number): StarryChapterSpe
       starTitle: '星辉：浓雾',
       sceneId: 3,
       mainZombies: [
-        [0, 2, 17, 25],
-        [0, 2, 4, 17, 24, 25],
+        [0, 2, 11, 17],
+        [0, 2, 4, 17, 24, 12],
         [0, 2, 4, 17, 19, 25, 28],
         [0, 2, 4, 8, 17, 24, 25, 29],
         [0, 2, 4, 7, 17, 25, 28, 32],
@@ -268,7 +281,7 @@ export function getStarryAdventureChapters(difficulty: number): StarryChapterSpe
         d.sceneId,
         difficulty,
         {
-          initialSun: d.ch >= 5 ? 250 : 150,
+          ...campaignOpening(d.ch, sIdx + 1),
           maxWaves: Math.min(18, waves),
           firstWaveDelay: 18,
           allowedZombies: zList,
@@ -586,14 +599,14 @@ export function getClassicAdventureLevels(difficulty: number): BoardConfig[] {
       sid: 2,
       z: [
         [0, 2, 11, 17], [0, 2, 12, 17, 19], [0, 2, 4, 17, 19], [0, 2, 4, 13, 17, 19], [0, 4, 16, 17, 19],
-        [0, 4, 17, 19, 20], [0, 4, 14, 17, 19, 20], [0, 4, 14, 19, 20, 25], [0, 4, 14, 19, 20, 27, 35],
+        [0, 4, 17, 19, 20], [0, 4, 14, 17, 19, 20], [0, 4, 14, 19, 20, 13], [0, 4, 14, 19, 20, 27, 35],
       ],
     },
     {
       name: '浓雾',
       sid: 3,
       z: [
-        [0, 2, 17, 25], [0, 2, 4, 17, 25], [0, 4, 17, 24, 25], [0, 4, 17, 25, 28], [0, 4, 17, 25, 28, 29],
+        [0, 2, 11, 17], [0, 2, 4, 17, 12], [0, 4, 17, 24, 25], [0, 4, 17, 25, 28], [0, 4, 17, 25, 28, 29],
         [0, 4, 19, 24, 25, 30], [0, 4, 15, 25, 26, 28], [0, 4, 15, 25, 26, 32], [0, 4, 15, 25, 26, 36],
       ],
     },
@@ -613,6 +626,10 @@ export function getClassicAdventureLevels(difficulty: number): BoardConfig[] {
     t.z.forEach((zList, sIdx) => {
       const advNum = idx++;
       const waves = Math.min(18, 4 + sIdx * 2 + (tIdx >= 2 ? 2 : 0));
+      // Full-sun chapters otherwise have long, idle late waves once the
+      // economy is built. Keep the opening and the first lessons unhurried.
+      const interval = advNum === 2 ? 25 : [23, 25, 24, 26, 25][tIdx];
+      const faster = tIdx === 2 ? Math.max(0, sIdx - 4) : tIdx === 0 ? Math.max(0, sIdx - 6) : 0;
       out.push(
         makeSceneConfig(
           'adventure',
@@ -622,10 +639,12 @@ export function getClassicAdventureLevels(difficulty: number): BoardConfig[] {
           t.sid,
           difficulty,
           {
-            initialSun: advNum === 1 ? 150 : tIdx >= 4 ? 250 : 150,
+            ...campaignOpening(tIdx + 1, sIdx + 1),
             maxWaves: waves,
-            firstWaveDelay: 18,
+            firstWaveDelay: [13, 17, 15, 18, 18][tIdx],
+            nextWaveInterval: interval - faster,
             allowedZombies: zList,
+            finaleZombieId: sIdx === 8 ? [23, 35, 35, 36, 39][tIdx] : undefined,
             adventureIndex: advNum,
           },
         ),
@@ -1115,13 +1134,12 @@ export function buildExploreBoardConfig(lvl: ExploreLevelDef, difficulty: number
     levelKey: `explore-${lvl.id}`,
     title: `探索 · ${lvl.name}`,
     subtitle: `${scene.label} · 共 ${lvl.maxWave || 20} 波${lvl.convay ? ' · 传送带' : ''}`,
-    scene,
+    ...exploreLayout(lvl.prePlant ?? [], scene),
     initialSun: Math.max(150, lvl.theSun || 150),
     maxWaves: Math.max(5, lvl.maxWave || 20),
     firstWaveDelay: Math.min(20, Math.max(6, lvl.firstWaveCountdown || 12)),
     nextWaveInterval: lvl.nextWaveInterval || 25,
     allowedZombies: lvl.zombies.length > 0 ? lvl.zombies : [0, 2, 4, 7],
-    prePlants: lvl.prePlant ?? [],
     presetCards: lvl.usePlant && lvl.usePlant.length > 0 ? lvl.usePlant : undefined,
     restrictToPresetCards: !lvl.convay && Boolean(lvl.usePlant && lvl.usePlant.length > 0),
     gloveCooldown: lvl.gloveCD >= 0 && Number.isFinite(lvl.gloveCD) ? lvl.gloveCD : 10,
@@ -1252,14 +1270,19 @@ export function isBasePlant(id: number): boolean {
 
 /** Picks a smart balanced starter deck suited to the target scene and preset recipe cards, honoring plant unlocks. */
 export function buildRecommendedDeck(board: BoardConfig, limit = 10): number[] {
-  const base = [0, 1, 2, 3, 4, 13, 18, 14, 16, 17];
-  const extras: number[] = [];
-  if (board.scene.pool) extras.push(12, 15, 19);
-  if (board.scene.roof) extras.push(27, 26, 32);
-  if (board.scene.fog) extras.push(20, 22);
-  if (board.scene.night) extras.push(6, 7, 9, 10);
-
-  const combined = [...(board.presetCards ?? []), ...extras, ...base];
+  if (limit < 1) return [];
+  const { roof, pool, night, fog } = board.scene;
+  const opening = roof ? [27, 26, 1, 0] : pool ? [12, 1, 0] : [0, 1];
+  const air = board.allowedZombies.includes(26) ? [21, 23]
+    : board.allowedZombies.some(id => id === 25 || id === 29) ? [21, 22] : [];
+  const umbrella = board.allowedZombies.some(id => id === 31 || id === 45) ? [30] : [];
+  const money = board.adventureIndex === 42 ? [31] : [];
+  const support = roof ? [...air, 28, 1120, 2, ...umbrella, ...money, 3, 32, 22, 30, 24, 14, 16]
+    : fog ? [19, 6, 20, ...air, 2, 1067, 25, 22, 3, 7, 14, 15, 10]
+    : pool ? [14, 15, 3, 2, 13, 18, 16, 17, 19]
+    : night ? [6, 7, 9, 3, 2, 10, 1070, 239, 8, 4, 11, 5]
+    : [];
+  const combined = [...(board.presetCards ?? []), ...opening, ...support, 2, 3, 4, 5, 13, 18, 14, 16, 17, 256, 1027];
   const out: number[] = [];
   const playableSet = new Set(getPlayablePlants().map((p) => p.id));
   for (const pid of combined) {
@@ -1269,6 +1292,20 @@ export function buildRecommendedDeck(board: BoardConfig, limit = 10): number[] {
     }
   }
   return out;
+}
+
+/** Optional, editable alternatives for the last three roofs. The first
+ * cannon can use fertilizer even before the actual upgrade card unlocks. */
+export function roofDecks(board: BoardConfig): { cannon: number[]; gold: number[] } | undefined {
+  const level = board.adventureIndex ?? 0;
+  if (level < 43 || level > 45 || !board.scene.roof || board.restrictToPresetCards ||
+      !saveManager.isPlantUnlocked(31, board)) return;
+  const cannon = buildRecommendedDeck(board);
+  if (!cannon.includes(26) || !cannon.includes(28) ||
+      (!cannon.includes(1120) && !saveManager.getUnlockedTools(board).fertilizer)) return;
+  const gold = cannon.filter(id => id !== 1120 && id !== 31);
+  gold.splice(gold.indexOf(28) + 1, 0, 31);
+  return { cannon, gold };
 }
 
 /** Returns the authentic PvZRH SeedPacket card background texture for a plant/scene. */

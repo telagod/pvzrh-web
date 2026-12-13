@@ -190,7 +190,7 @@ export class AbyssMode {
       const unlocked = prof.unlockAll || stageNum <= aby.stage;
       const cleared = stageNum < aby.stage || stageNum <= aby.bestStage;
       const isCurrent = stageNum === aby.stage;
-      const pDef = assets.getPlant(spec.iconPid);
+      const icon = assets.getPlantPortraitUrl(spec.iconPid) ?? 'assets/portraits/plants/p_0.webp';
       const reward = 150 + stageNum * 30;
       return `
         <button
@@ -200,7 +200,7 @@ export class AbyssMode {
           title="${escHtml(spec.label)} · ${spec.waves} 波 · 通关奖励 ${reward} 秘境星币"
         >
           <img class="aby-sc-ground" src="${getGroundThumbUrl(spec.sid)}" alt="" />
-          <img class="aby-sc-icon" src="assets/portraits/plants/${pDef?.portrait ?? 'p_0.webp'}" alt="" />
+          <img class="aby-sc-icon" src="${icon}" alt="" />
           <span class="aby-sc-num">第${stageNum}层</span>
           <span class="aby-sc-reward">+${reward}币</span>
           <div class="aby-sc-title">${escHtml(spec.label.replace(/^第\s*\d+\s*层\s*·\s*/, ''))}</div>
@@ -300,7 +300,7 @@ export class AbyssMode {
                 return `
                   <div class="aby-draw-card ${r.tier}">
                     <img class="aby-dc-frame" src="assets/ui/modes/frame_diamond.webp" alt="" />
-                    <img class="aby-dc-port" src="assets/portraits/plants/${p?.portrait ?? 'p_0.webp'}" alt="" />
+                    <img class="aby-dc-port" src="${assets.getPlantPortraitUrl(r.plantId) ?? 'assets/portraits/plants/p_0.webp'}" alt="" />
                     <div class="aby-dc-tier">${tierLabel}</div>
                     <div class="aby-dc-name">${escHtml(p?.name ?? '')}</div>
                     <div class="aby-dc-state">${r.isDuplicate ? `重复 +${r.refundCoins}币` : '✨ 新入仓库!'}</div>
@@ -400,7 +400,7 @@ export class AbyssMode {
                 <div class="aby-wh-item" title="${escHtml(p.name)} · ${p.cost} 阳光">
                   <div class="pvz-packet in-pool">
                     <img class="pkt-frame" src="${getCardFrameUrl(p, sceneStyle)}" alt="" />
-                    <img class="pkt-portrait" src="assets/portraits/plants/${p.portrait}" alt="" />
+                    <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(pid)}" alt="" />
                     <span class="pkt-cost">${p.cost}</span>
                   </div>
                   <span>${escHtml(p.name)}</span>

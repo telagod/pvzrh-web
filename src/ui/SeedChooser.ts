@@ -1,8 +1,14 @@
 import { assets } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { fusionSystem } from '../engine/FusionSystem';
+import type { FusionPlan } from '../engine/FusionPlans';
+import { seedCost } from '../engine/FusionPlans';
+import { mountFusionGuide } from './FusionGuide';
+import { CAMPAIGN_TIPS, goldDeckTip } from './campaignTips';
+import { goalPreview } from './AdventureResults';
 import {
   canUseSubCard,
+  evaluatePlantUnlocked,
   COLORFUL_CARD_IDS,
   getPlantUnlockHint,
   isColorfulCard,
@@ -25,16 +31,18 @@ import {
   formatUnityRichText,
   getCardFrameUrl,
   getPlayablePlants,
+  roofDecks,
 } from './levelsCatalog';
 
 export interface SeedChooserDeps {
   config: BoardConfig;
   initialDeck: DeckSlot[];
+  initialTrack?: FusionPlan;
   roundLabel?: string;
   currentSun?: number;
   onDeckChange: (deck: DeckSlot[]) => void;
   onDifficultyChange?: (diff: number) => void;
-  onStartBattle: () => void | Promise<void>;
+  onStartBattle: (tracked?: FusionPlan) => void | Promise<void>;
   onExit: () => void;
 }
 
@@ -52,7 +60,10 @@ export class SeedChooser {
   private selected: DeckSlot[];
   private tab: 'preset' | 'normal' | 'colorful' | 'discovered' | 'fused' | 'all';
   private query = '';
-  private synergyHint = '';
+  private selectedPlan?: number;
+  private trackedPlan?: FusionPlan;
+  private defaultHint = '';
+  private readonly playable = getPlayablePlants();
   private highlightedIds = new Set<number>();
   private overlayMode: 'none' | 'zombies' | 'tips' = 'none';
   private starting = false;
@@ -65,6 +76,9 @@ export class SeedChooser {
     this.selected = deps.initialDeck
       .filter((slot) => !restricted || saveManager.isPlantUnlocked(slot.plantId, config))
       .slice(0, MAX_SLOTS).map((s) => ({ ...s }));
+    this.trackedPlan = deps.initialTrack;
+    this.selectedPlan = deps.initialTrack?.result ??
+      (goldDeckTip(config.adventureIndex ?? 0, this.selected) ? 1134 : undefined);
     this.tab = restricted ? 'preset' : 'normal';
   }
 
@@ -74,11 +88,12 @@ export class SeedChooser {
 
   private render(): void {
     const { config, roundLabel, currentSun } = this.deps;
-    const allPlayable = getPlayablePlants();
+    const allPlayable = this.playable;
     const isFreePool = config.mode === 'sandbox' || saveManager.current.unlockAll;
     const restricted = usesPresetCardsOnly(config);
     const hasPreset = restricted || Boolean(config.presetCards?.length);
     const hasTips = Boolean(formatUnityRichText(config.tips));
+    const routes = roofDecks(config);
     const unlockedNormalCnt = NORMAL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
     const unlockedColorfulCnt = COLORFUL_CARD_IDS.filter((id) => saveManager.isPlantUnlocked(id, config)).length;
     const discoveredCnt = allPlayable.filter(
@@ -89,6 +104,7 @@ export class SeedChooser {
     );
     const formattedTips = formatUnityRichText(config.tips);
     const shortTip = formattedTips.split('\n').filter(Boolean).pop() ?? '';
+    this.defaultHint = shortTip || '点击卡片选入卡槽，再点白卡可添加双倍消耗的副卡';
 
     const stagePrefix = roundLabel
       ? `${escHtml(roundLabel)} · `
@@ -144,10 +160,11 @@ export class SeedChooser {
             <img class="sc-board-bg" src="assets/ui/seed_chooser_bg.webp" alt="" />
             <div class="sc-board-inner">
               <div class="sc-board-title">
-                ${stagePrefix}选择你的植物 (${this.selected.length}/${MAX_SLOTS})
+                ${stagePrefix}选择你的植物 (<span id="sc-count">${this.selected.length}</span>/${MAX_SLOTS})
               </div>
 
               <div class="sc-toolbar">
+                <div class="sc-categories">
                 ${
                   hasPreset
                     ? `<button class="sc-mini-tab ${this.tab === 'preset' ? 'active' : ''}" data-sc-tab="preset">${presetTabLabel}</button>`
@@ -165,9 +182,14 @@ export class SeedChooser {
                            : `<button class="sc-mini-tab ${this.tab === 'discovered' ? 'active' : ''}" data-sc-tab="discovered">已发现(${discoveredCnt})</button>`
                        }`
                 }
-                <input id="sc-search" type="search" value="${escHtml(this.query)}" placeholder="搜索植物..." />
-                <button class="sc-mini-tab" id="sc-recommend">推荐</button>
-                ${lastDeck.length ? `<button class="sc-mini-tab" id="sc-lastdeck">重选上次</button>` : ''}
+                </div>
+                <input id="sc-search" type="search" value="${escHtml(this.query)}" placeholder="搜索植物..." aria-label="搜索植物" />
+                ${routes ? `<button class="sc-mini-tab sc-route" id="sc-recommend" title="换用玉米加农炮卡组">
+                    <img src="${assets.getPlantPortraitUrl(1120)}" alt="" />玉米炮</button>
+                  <button class="sc-mini-tab sc-route" id="sc-golddeck" title="换用金盏花卡组">
+                    <img src="${assets.getPlantPortraitUrl(31)}" alt="" />金盏花</button>`
+                  : '<button class="sc-mini-tab" id="sc-recommend">推荐</button>'}
+                ${lastDeck.length ? `<button class="sc-mini-tab" id="sc-lastdeck" title="重选上次的卡组">上次卡组</button>` : ''}
                 <button class="sc-mini-tab ${this.overlayMode === 'zombies' ? 'active' : ''}" id="sc-zombies-btn">出怪</button>
                 ${
                   hasTips
@@ -180,7 +202,7 @@ export class SeedChooser {
               <div class="sc-grid" id="sc-grid"></div>
 
               <div class="sc-synergy-line" id="sc-synergy-hint">
-                ${this.synergyHint || (shortTip ? `💡 ${escHtml(shortTip)}` : '点击卡片选入卡槽，悬停可查看实时融合搭配')}
+                ${escHtml(this.defaultHint)}
               </div>
 
               <div class="sc-footer">
@@ -198,17 +220,20 @@ export class SeedChooser {
               ${this.renderOverlay(formattedTips)}
             </div>
           </div>
+          <aside class="fusion-guide" aria-label="融合手册"></aside>
+          ${goalPreview(config)}
         </div>
       </div>
     `;
 
     this.renderSlots();
     this.renderPool();
+    this.renderFusionGuide();
 
     const startImg = this.host.querySelector<HTMLImageElement>('#sc-start img');
-    if (startImg && this.selected.length > 0) {
+    if (startImg) {
       startImg.parentElement?.addEventListener('pointerenter', () => {
-        startImg.src = startImg.dataset.hl!;
+        if (this.selected.length) startImg.src = startImg.dataset.hl!;
       });
       startImg.parentElement?.addEventListener('pointerleave', () => {
         startImg.src = startImg.dataset.base!;
@@ -248,17 +273,26 @@ export class SeedChooser {
       this.query = (e.target as HTMLInputElement).value.trim().toLowerCase();
       this.renderPool();
     });
-    this.host.querySelector('#sc-recommend')?.addEventListener('click', () => {
-      this.selected = buildRecommendedDeck(this.deps.config, MAX_SLOTS).map((plantId) => ({ plantId }));
+    const useDeck = (ids: number[], recipe?: number) => {
+      this.selected = ids.map(plantId => ({ plantId }));
+      if (recipe !== undefined) {
+        this.selectedPlan = recipe;
+        this.trackedPlan = undefined;
+      }
       audio.playSfx('SelectCard', 0.75, 40);
-      this.deps.onDeckChange(this.selected);
-      this.render();
-    });
+      this.refreshDeck();
+    };
+    this.host.querySelector('#sc-recommend')?.addEventListener('click', () =>
+      useDeck(routes?.cannon ?? buildRecommendedDeck(config, MAX_SLOTS), routes ? 1120 : undefined));
+    if (routes) this.host.querySelector('#sc-golddeck')?.addEventListener('click', () => useDeck(routes.gold, 1134));
     this.host.querySelector('#sc-lastdeck')?.addEventListener('click', () => {
-      this.selected = lastDeck.map((slot) => ({ ...slot }));
+      this.selected = lastDeck.slice(0, MAX_SLOTS).map((slot) => ({ ...slot }));
+      if (routes) {
+        this.selectedPlan = goldDeckTip(config.adventureIndex!, this.selected) ? 1134 : 1120;
+        this.trackedPlan = undefined;
+      }
       audio.playSfx('SelectCard', 0.75, 40);
-      this.deps.onDeckChange(this.selected);
-      this.render();
+      this.refreshDeck();
     });
     this.host.querySelector('#sc-zombies-btn')?.addEventListener('click', () => {
       this.overlayMode = this.overlayMode === 'zombies' ? 'none' : 'zombies';
@@ -276,15 +310,14 @@ export class SeedChooser {
     });
     this.host.querySelector('#sc-clear')?.addEventListener('click', () => {
       this.selected = [];
-      this.deps.onDeckChange(this.selected);
-      this.render();
+      this.refreshDeck();
     });
     this.host.querySelector('#sc-start')?.addEventListener('click', () => {
       if (this.selected.length === 0 || this.starting) return;
       this.starting = true;
       saveManager.setLastDeck(this.selected);
       audio.playSfx('GraveButton', 0.9, 60);
-      Promise.resolve(this.deps.onStartBattle()).finally(() => {
+      Promise.resolve(this.deps.onStartBattle(this.trackedPlan)).finally(() => {
         this.starting = false;
       });
     });
@@ -328,6 +361,65 @@ export class SeedChooser {
     `;
   }
 
+  /** Keep the scroll position and decoded portraits, including the large sandbox roster. */
+  private refreshDeck(): void {
+    this.deps.onDeckChange(this.selected);
+    this.highlightedIds.clear();
+    this.renderSlots();
+    const start = this.host.querySelector<HTMLButtonElement>('#sc-start')!;
+    const img = start.querySelector('img')!;
+    if (start.disabled !== !this.selected.length) {
+      start.disabled = !this.selected.length;
+      img.src = start.disabled ? 'assets/ui/seed_chooser_btn_disabled.webp' : 'assets/ui/seed_chooser_btn.webp';
+      img.dataset.base = img.src;
+    }
+    this.host.querySelector('#sc-count')!.textContent = String(this.selected.length);
+    this.host.querySelector('#sc-synergy-hint')!.textContent = this.defaultHint;
+    const chosen = new Set(this.selected.map(s => s.plantId));
+    const subs = new Set(this.selected.filter(s => s.isSubCard).map(s => s.plantId));
+    const partners = new Set<number>();
+    for (const id of chosen) for (const pid of fusionSystem.getCompatiblePartners(id)) partners.add(pid);
+    for (const btn of this.host.querySelectorAll<HTMLButtonElement>('[data-pool-pid]:not(.locked)')) {
+      const pid = Number(btn.dataset.poolPid);
+      btn.classList.toggle('synergy-ready', !chosen.has(pid) && partners.has(pid));
+      if (btn.classList.contains('picked') === chosen.has(pid) && btn.classList.contains('sub-picked') === subs.has(pid)) continue;
+      btn.classList.toggle('picked', chosen.has(pid));
+      btn.classList.toggle('sub-picked', subs.has(pid));
+      btn.setAttribute('aria-pressed', String(chosen.has(pid)));
+      btn.title = this.packetTitle(assets.getPlant(pid)!, chosen.has(pid), subs.has(pid));
+      btn.querySelector('.pkt-sub-badge')?.remove();
+      if (subs.has(pid)) btn.insertAdjacentHTML('beforeend', '<span class="pkt-sub-badge">主+副</span>');
+    }
+    this.renderFusionGuide();
+  }
+
+  private renderFusionGuide(): void {
+    const goldButton = this.host.querySelector('#sc-golddeck');
+    if (goldButton) {
+      const level = this.deps.config.adventureIndex!;
+      const tip = goldDeckTip(level, this.selected);
+      const gold = !!tip;
+      goldButton.setAttribute('aria-pressed', String(gold));
+      this.host.querySelector('#sc-recommend')!.setAttribute('aria-pressed', String(!gold && this.selected.some(c => c.plantId === 28)));
+      const lesson = this.host.querySelector('.sc-lesson');
+      if (lesson) {
+        const [title, text] = tip ?? CAMPAIGN_TIPS[level - 1];
+        const heading = lesson.querySelector('strong')!;
+        if (heading.textContent !== title) {
+          heading.textContent = title;
+          lesson.querySelector('p')!.textContent = text;
+        }
+      }
+    }
+    mountFusionGuide(this.host.querySelector('.fusion-guide')!, this.deps.config, this.selected, this.selectedPlan,
+      id => { this.selectedPlan = id; }, this.trackedPlan, plan => { this.trackedPlan = plan; });
+  }
+
+  private packetTitle(p: PlantDef, main: boolean, sub: boolean): string {
+    const hint = sub ? ' [已带主+副卡]' : main && canUseSubCard(p.id) ? ' [再点一次添加双倍消耗副卡]' : '';
+    return `${p.name} (${p.cost})${hint}`;
+  }
+
   private renderSlots(): void {
     const slotsEl = this.host.querySelector('#sc-slots')!;
     const sceneStyle = this.deps.config.scene.cardStyle;
@@ -335,17 +427,17 @@ export class SeedChooser {
     for (let i = 0; i < MAX_SLOTS; i++) {
       const slot = this.selected[i];
       if (!slot) {
-        items.push(`<div class="pvz-slot-empty"><img src="assets/ui/seed_packet_back.webp" alt="" /></div>`);
+        items.push(`<div class="pvz-slot-empty">${i + 1}</div>`);
       } else {
         const pid = slot.plantId;
         const p = assets.getPlant(pid);
         const frame = getCardFrameUrl(p, sceneStyle);
         const hl = this.highlightedIds.has(pid) ? 'fusion-glow' : '';
-        const cost = slot.isSubCard ? (p?.cost ?? 0) * 2 : (p?.cost ?? 0);
+        const cost = seedCost(slot, this.deps.config);
         items.push(`
           <button class="pvz-packet in-bank ${hl} ${slot.isSubCard ? 'sub-card' : ''}" data-slot-idx="${i}" title="${escHtml(p?.name ?? '')}${slot.isSubCard ? ' (副卡 · 双倍耗阳 · 独立冷却)' : ''}">
             <img class="pkt-frame" src="${frame}" alt="" />
-            <img class="pkt-portrait" src="assets/portraits/plants/${p?.portrait}" alt="" />
+            <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(pid)}" alt="" />
             ${slot.isSubCard ? '<span class="pkt-sub-badge">副</span>' : ''}
             <span class="pkt-cost">${cost}</span>
           </button>
@@ -359,37 +451,56 @@ export class SeedChooser {
         if (idx >= 0 && idx < this.selected.length) {
           this.selected.splice(idx, 1);
           audio.playSfx('Tap2', 0.65, 40);
-          this.deps.onDeckChange(this.selected);
-          this.render();
+          this.refreshDeck();
         }
       });
     });
   }
 
+  private openingTip(): string {
+    const { adventureIndex: level, maxWaves } = this.deps.config;
+    if (this.tab !== 'normal' || this.query || !level || level > CAMPAIGN_TIPS.length || saveManager.current.unlockAll) return '';
+    const [title, text] = goldDeckTip(level, this.selected) ?? CAMPAIGN_TIPS[level - 1];
+    const after = { ...saveManager.current, advLevel: level + 1 };
+    const nextId = NORMAL_CARD_IDS.find(id => !saveManager.isPlantUnlocked(id) && evaluatePlantUnlocked(id, after));
+    const reward = nextId !== undefined ? assets.getPlant(nextId) : undefined;
+    return `<div class="sc-lesson">
+        <div><strong>${title}</strong><span>${maxWaves} 波</span><p>${text}</p></div>
+        ${reward ? `<aside><img src="${assets.getPlantPortraitUrl(reward.id)}" alt="" />
+          <div>通关解锁<b>${escHtml(reward.name)}</b></div></aside>` : ''}
+      </div>`;
+  }
+
   private renderPool(): void {
     const gridEl = this.host.querySelector('#sc-grid')!;
     const sceneStyle = this.deps.config.scene.cardStyle;
-    const list = this.filterPlants(getPlayablePlants());
+    const list = this.filterPlants(this.playable);
+    const unlockedIds = new Set(list.filter(p => saveManager.isPlantUnlocked(p.id, this.deps.config)).map(p => p.id));
+    if (this.tab === 'normal' || this.tab === 'colorful') {
+      list.sort((a, b) => Number(unlockedIds.has(b.id)) - Number(unlockedIds.has(a.id)));
+    }
 
-    gridEl.innerHTML = list
-      .map((p) => {
-        const unlocked = saveManager.isPlantUnlocked(p.id, this.deps.config);
+    gridEl.innerHTML = !list.length ? '<div class="sc-grid-empty">没有匹配的植物</div>' : this.openingTip() + list
+      .map((p, idx) => {
+        const unlocked = unlockedIds.has(p.id);
         const mainPicked = unlocked && this.selected.some((s) => s.plantId === p.id && !s.isSubCard);
         const subPicked = unlocked && this.selected.some((s) => s.plantId === p.id && s.isSubCard);
         const picked = mainPicked || subPicked;
-        const canFuseWithDeck = unlocked && this.selected.some((s) => fusionSystem.canFuse(s.plantId, p.id));
+        const canFuseWithDeck = unlocked && this.selected.some((s) => fusionSystem.getCompatiblePartners(s.plantId).has(p.id));
         const frame = getCardFrameUrl(p, sceneStyle);
         const lockHint = unlocked ? '' : getPlantUnlockHint(p.id);
         return `
+          ${!unlocked && idx === unlockedIds.size ? '<div class="sc-divider">待解锁　·　点卡片查看条件</div>' : ''}
           <button
             class="pvz-packet in-pool ${picked ? 'picked' : ''} ${subPicked ? 'sub-picked' : ''} ${unlocked ? '' : 'locked'} ${canFuseWithDeck && !picked ? 'synergy-ready' : ''}"
             data-pool-pid="${p.id}"
-            title="${escHtml(p.name)} (${p.cost})${subPicked ? ' [已带主+副卡]' : mainPicked && canUseSubCard(p.id) ? ' [再点一次添加2倍消耗副卡]' : ''}${unlocked ? '' : ` · 未解锁：${escHtml(lockHint)}`}"
+            aria-pressed="${picked}"
+            title="${escHtml(this.packetTitle(p, mainPicked, subPicked))}${unlocked ? '' : ` · 未解锁：${escHtml(lockHint)}`}"
           >
             <img class="pkt-frame" src="${frame}" alt="" />
-            <img class="pkt-portrait" src="assets/portraits/plants/${p.portrait}" loading="lazy" alt="${escHtml(p.name)}" />
+            <img class="pkt-portrait" src="${assets.getPlantPortraitUrl(p.id)}" loading="lazy" alt="${escHtml(p.name)}" />
             ${subPicked ? '<span class="pkt-sub-badge">主+副</span>' : ''}
-            <span class="pkt-cost">${p.cost}</span>
+            <span class="pkt-cost">${seedCost({ plantId: p.id }, this.deps.config)}</span>
             ${unlocked ? '' : '<img class="pkt-lock" src="assets/ui/lock.webp" alt="未解锁" />'}
           </button>
         `;
@@ -415,17 +526,17 @@ export class SeedChooser {
             this.selected.push({ plantId: pid });
           } else {
             audio.playSfx('Buzzer', 0.6, 150);
+            this.host.querySelector('#sc-synergy-hint')!.textContent = '卡槽已满，点上方的卡片即可移除';
             return;
           }
         } else if (!hasSub && canUseSubCard(pid) && this.selected.length < MAX_SLOTS) {
           this.selected.push({ plantId: pid, isSubCard: true });
-          hintOverride = `✨ 已添加「${p?.name ?? ''}」副卡（消耗 ${(p?.cost ?? 0) * 2} 阳光，独立冷却）`;
+          hintOverride = `已添加「${p?.name ?? ''}」副卡（消耗 ${seedCost({ plantId: pid, isSubCard: true }, this.deps.config)} 阳光，独立冷却）`;
         } else {
           this.selected = this.selected.filter((s) => s.plantId !== pid);
         }
         audio.playSfx('SelectCard', 0.75, 35);
-        this.deps.onDeckChange(this.selected);
-        this.render();
+        this.refreshDeck();
         if (hintOverride) {
           const hintEl = this.host.querySelector('#sc-synergy-hint');
           if (hintEl) hintEl.textContent = hintOverride;
@@ -435,19 +546,25 @@ export class SeedChooser {
       b.addEventListener('pointerenter', () => this.updateSynergyHover(pid));
       b.addEventListener('pointerleave', () => {
         this.highlightedIds.clear();
-        this.synergyHint = '';
-        this.renderSlots();
+        this.highlightSlots();
         const hintEl = this.host.querySelector('#sc-synergy-hint');
-        if (hintEl) hintEl.textContent = '点击卡片选入卡槽，基础白卡再点可加副卡（2倍阳光独立冷却）';
+        if (hintEl) hintEl.textContent = this.defaultHint;
       });
     });
+  }
+
+  private highlightSlots(): void {
+    for (const btn of this.host.querySelectorAll<HTMLElement>('[data-slot-idx]')) {
+      const slot = this.selected[Number(btn.dataset.slotIdx)];
+      btn.classList.toggle('fusion-glow', Boolean(slot && this.highlightedIds.has(slot.plantId)));
+    }
   }
 
   private updateSynergyHover(pid: number): void {
     const p = assets.getPlant(pid);
     if (!saveManager.isPlantUnlocked(pid, this.deps.config)) {
       this.highlightedIds.clear();
-      this.renderSlots();
+      this.highlightSlots();
       const hintEl = this.host.querySelector('#sc-synergy-hint');
       if (hintEl) hintEl.textContent = `🔒 ${p?.name ?? ''}：${getPlantUnlockHint(pid)}`;
       return;
@@ -456,15 +573,17 @@ export class SeedChooser {
     const combos: string[] = [];
     for (const s of this.selected) {
       const sid = s.plantId;
-      const resId = fusionSystem.getFusionResult(sid, pid);
+      if (this.highlightedIds.has(sid)) continue;
+      const forward = fusionSystem.getFusionResult(sid, pid);
+      const resId = forward ?? fusionSystem.getFusionResult(pid, sid);
       if (resId !== null) {
         this.highlightedIds.add(sid);
         const sDef = assets.getPlant(sid);
         const rDef = assets.getPlant(resId);
-        if (sDef && rDef) combos.push(`+${sDef.name}→${rDef.name}`);
+        if (sDef && rDef) combos.push(`${forward === null ? '先种本卡' : ''}+${sDef.name}→${rDef.name}`);
       }
     }
-    this.renderSlots();
+    this.highlightSlots();
     const hintEl = this.host.querySelector('#sc-synergy-hint');
     if (hintEl) {
       const subTip =

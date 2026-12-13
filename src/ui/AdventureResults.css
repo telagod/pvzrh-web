@@ -1,0 +1,196 @@
+.adv-goal-star {
+  width: 19px;
+  height: 19px;
+  object-fit: contain;
+  filter: grayscale(1) brightness(.94) drop-shadow(0 1px 1px #351605c4);
+  opacity: .63;
+}
+.adv-goal-star.earned { filter: drop-shadow(0 2px 1px #411705a6); opacity: 1; }
+.adv-stars {
+  position: absolute;
+  z-index: 5;
+  left: 8px;
+  right: 8px;
+  top: 72px;
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.adv-stars .adv-goal-star { width: 28px; height: 28px; }
+.adv-stars .adv-goal-star:not(.earned) { filter: grayscale(1) brightness(.43); opacity: .54; }
+.adv-progress {
+  display: flex;
+  align-items: center;
+  padding: 0 14px 0 3px;
+  position: absolute;
+  right: 256px;
+  top: 28px;
+  font-size: 16px;
+  color: #ffe285;
+  background: #231b18c9;
+  border-radius: 18px;
+  box-shadow: inset 1px 1px 3px #251719, 0 1px 1px #fff8;
+  font-weight: 950;
+}
+.adv-progress img { width: 34px; height: 34px; }
+.adv-preview {
+  position: absolute;
+  bottom: 19px;
+  right: 16px;
+  width: 272px;
+  padding: 5px 8px 8px;
+  background: linear-gradient(#44260eed, #23170ff5);
+  border: 2px solid #ad6e33;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px #40230d, 0 3px 8px #2a120d77;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #ffeeb4;
+  font-weight: 800;
+  font-size: 12px;
+  text-shadow: 0 1px #210f08;
+}
+.adv-preview strong {
+  position: absolute;
+  top: -19px;
+  left: 9px;
+  font-size: 11px;
+  line-height: 19px;
+  color: #fff0ad;
+  background: #7b4318;
+  border: 1px solid #c8863c;
+  border-radius: 6px;
+  padding: 0 7px;
+}
+.adv-preview span, .adv-book-goals, .adv-book-goals span { display: flex; align-items: center; gap: 4px; }
+.adv-book-goals { justify-content: center; gap: 22px; }
+.ar-result {
+  width: 622px;
+  padding: 12px 13px;
+  border-radius: 18px;
+  border: 3px solid #391806;
+  background: linear-gradient(115deg, #9f5a26, #622e10 65%, #7a4016);
+  box-shadow: inset 0 0 0 3px #b97835, inset 0 6px #e0a362, inset 0 -7px #4a1b08, 0 12px 35px #140a04a6;
+  color: #542607;
+  font-weight: 700;
+  animation: ar-enter 220ms ease-out;
+}
+@keyframes ar-enter { from { transform: translateY(10px); opacity: 0; } }
+.ar-result header {
+  height: 112px;
+  padding: 0 26px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: 19px;
+  align-items: center;
+  background-position: 50% 55%;
+  background-size: cover;
+  border: 2px solid #381a09;
+  border-radius: 10px 10px 0 0;
+  box-shadow: inset 0 0 27px #392207bc;
+  color: #fff6c8;
+  text-shadow: 0 2px 3px #2a1206;
+}
+.ar-result header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle at 13% 50%, #ffea97a3 1%, transparent 24%),
+    repeating-conic-gradient(from 7deg at 13% 50%, #fff5bc22 0deg 12deg, transparent 12deg 24deg),
+    linear-gradient(105deg, #2b240339, #1a1708ab 60%, #2e20064a);
+}
+.ar-result.lost header::before { background: linear-gradient(90deg, #1d132a8f, #130e1bda); }
+.ar-result header small { font-weight: 800; font-size: 14px; }
+.ar-result h2 { font-size: 32px; margin: 1px 0 0; letter-spacing: 2px; color: #fff4a4; font-weight: 1000; }
+.ar-hero { width: 91px; height: 91px; object-fit: contain; filter: drop-shadow(0 5px 1px #311b0d62); }
+.ar-coins {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #311704cb;
+  border: 2px solid #ce923e;
+  border-radius: 20px;
+  padding: 2px 13px 2px 4px;
+  font-weight: 950;
+  color: #ffe783;
+  font-size: 18px;
+}
+.ar-coins img { width: 30px; height: 30px; object-fit: contain; }
+.ar-body {
+  background: linear-gradient(107deg, #f7cd86, #ffefbf 25%, #ffe9b0 72%, #edc57c);
+  padding: 12px 18px 14px;
+  border: 2px solid #3f1e09;
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+  box-shadow: inset 0 0 12px #af642f54;
+}
+.ar-stats { display: grid; grid-template-columns: repeat(4, 1fr); font-size: 13px; text-align: center; color: #8b4b17; }
+.ar-stats div + div { border-left: 1px solid #be7e37a6; }
+.ar-stats b { display: block; color: #482108; font-size: 17px; line-height: 26px; }
+.ar-title, .ar-awards, .ar-tip {
+  margin: 10px 0 0;
+  border-top: 1px dashed #a96227;
+  padding-top: 7px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ar-title strong { font-size: 16px; }
+.ar-title small { color: #896027; font-size: 12px; }
+.ar-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin-top: 6px; }
+.ar-goal {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  color: #6b431f;
+  border-radius: 9px;
+  background: #e5bd79;
+  border: 1px solid #bc8348;
+  font-size: 14px;
+  box-shadow: inset 0 2px 0 #fff8d440;
+}
+.ar-goal.met { background: linear-gradient(#dded9b, #b8db6c); border-color: #7a932e; color: #354b10; }
+.ar-goal .adv-goal-star { width: 34px; height: 34px; }
+.ar-goal small { display: block; font-size: 12px; margin-top: 1px; }
+.ar-goal span { margin-left: auto; font-size: 12px; font-weight: 850; }
+.ar-awards {
+  gap: 11px;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.ar-awards b { min-width: 86px; }
+.ar-prize { display: inline-flex; align-items: center; font-size: 13px; gap: 5px; }
+.ar-prize img { width: 46px; height: 44px; object-fit: contain; filter: drop-shadow(1px 2px 1px #57371957); }
+.ar-tip { font-size: 13px; line-height: 20px; }
+.ar-tip b { flex: none; color: #71380d; }
+.ar-result footer { padding: 11px 2px 2px; display: flex; gap: 9px; }
+.ar-result button {
+  padding: 0 19px;
+  height: 42px;
+  min-width: 125px;
+  border: 2px solid #451c07;
+  font-size: 16px;
+  font-weight: 900;
+  color: #5a2d0b;
+  border-radius: 8px;
+  background: linear-gradient(#ffe8a6, #efbd65);
+  box-shadow: inset 0 2px #fff0c6, inset 0 -3px #d69852, 0 2px #371505;
+}
+.ar-result button:last-child {
+  margin-left: auto;
+  min-width: 182px;
+  color: #fff7c1;
+  font-size: 18px;
+  background: linear-gradient(#9dc93d, #4d8214);
+  box-shadow: inset 0 2px #d3ed69, inset 0 -3px #42700c, 0 2px #371505;
+  text-shadow: 0 2px #30571a;
+}
+.ar-result button:is(:hover, :focus-visible) { filter: brightness(1.14); }
+.ar-result button:active { transform: translateY(2px); }

@@ -1,4 +1,4 @@
-import { Graphics } from 'pixi.js';
+import { Container, Graphics, GraphicsContext } from 'pixi.js';
 
 interface Particle {
   x: number;
@@ -12,25 +12,28 @@ interface Particle {
   endSize: number;
   color: number;
   alpha: number;
-  shape: 'circle' | 'rect' | 'ring';
+  shape: 'circle' | 'rect' | 'ring' | 'spark';
   rot: number;
   vrot: number;
 }
 
 const MAX_PARTICLES = 360;
 
-/**
- * Pooled single-`Graphics` particle system rendering impacts, explosions,
- * golden fusion bursts, sun sparkles, and flying zombie armor chunks in one batched draw.
- */
+/** One tessellation per shape. Reuse display objects across hits and explosions. */
 export class ParticleSystem {
-  readonly view = new Graphics();
+  readonly view = new Container();
+  private readonly shapes = {
+    circle: new GraphicsContext().circle(0, 0, 8).fill(0xffffff),
+    rect: new GraphicsContext().rect(-4.4, -4.4, 8.8, 8.8).fill(0xffffff),
+    ring: new GraphicsContext().circle(0, 0, 48).stroke({ width: 2.5, color: 0xffffff }),
+    spark: new GraphicsContext().poly([0, -10, 2, -2, 8, 0, 2, 2, 0, 10, -2, 2, -8, 0, -2, -2]).fill(0xffffff),
+  };
+  private readonly pool: Graphics[] = [];
   private readonly active: Particle[] = [];
   private overwriteIdx = 0;
-  private hadParticles = false;
+  private visibleCount = 0;
 
   private spawn(p: Particle): void {
-    this.hadParticles = true;
     if (this.active.length >= MAX_PARTICLES) {
       this.active[this.overwriteIdx] = p;
       this.overwriteIdx = (this.overwriteIdx + 1) % MAX_PARTICLES;
@@ -84,6 +87,20 @@ export class ParticleSystem {
   emitCherryImpact(x: number, y: number, radius: number): void {
     this.emitRing(x, y, 5, radius, 0xfb7185, 0.24);
     this.emitSplat(x, y, 0xff526c, 8);
+  }
+
+  emitGloomPulse(x: number, y: number, radius: number): void {
+    this.emitRing(x, y, 17, radius, 0xe9b1ff, 0.35);
+    for (let j = 0; j < 12; j++) {
+      const angle = j * Math.PI / 6;
+      const speed = radius * 2.7;
+      this.spawn({
+        x: x + Math.cos(angle) * 22, y: y + Math.sin(angle) * 22,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, gravity: -30,
+        life: 0, maxLife: 0.31, size: 5, endSize: 19, color: j % 2 ? 0xe3b2ff : 0xc08af8,
+        alpha: 0.55, shape: 'circle', rot: 0, vrot: 0,
+      });
+    }
   }
 
   emitExplosion(x: number, y: number, radius: number, theme: 'fire' | 'ice' | 'doom' | 'cherry'): void {
@@ -152,7 +169,7 @@ export class ParticleSystem {
         endSize: 0.5,
         color: i % 2 === 0 ? 0xfde047 : 0xffffff,
         alpha: 1,
-        shape: i % 3 === 0 ? 'rect' : 'circle',
+        shape: i % 3 === 0 ? 'circle' : 'spark',
         rot: Math.random() * Math.PI,
         vrot: (Math.random() - 0.5) * 10,
       });
@@ -193,9 +210,9 @@ export class ParticleSystem {
         maxLife: 0.32,
         size: 4,
         endSize: 0.5,
-        color: 0xfef08a,
+        color: 0xffef93,
         alpha: 0.95,
-        shape: 'circle',
+        shape: 'spark',
         rot: 0,
         vrot: 0,
       });
@@ -249,17 +266,7 @@ export class ParticleSystem {
   }
 
   update(dt: number): void {
-    const g = this.view;
-    if (this.active.length === 0) {
-      if (this.hadParticles) {
-        g.clear();
-        this.hadParticles = false;
-      }
-      return;
-    }
-    g.clear();
-    this.hadParticles = true;
-
+    let visible = 0;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const p = this.active[i];
       p.life += dt;
@@ -286,35 +293,38 @@ export class ParticleSystem {
         continue;
       }
 
-      if (p.shape === 'circle') {
-        g.circle(p.x, p.y, curSize).fill({ color: p.color, alpha: curAlpha });
-      } else if (p.shape === 'ring') {
-        g.circle(p.x, p.y, curSize).stroke({
-          width: Math.max(1.5, 5 * (1 - u)),
-          color: p.color,
-          alpha: curAlpha,
-        });
-      } else {
-        const c = Math.cos(p.rot) * curSize * 0.55;
-        const s = Math.sin(p.rot) * curSize * 0.55;
-        g.poly([
-          p.x - c + s,
-          p.y - s - c,
-          p.x + c + s,
-          p.y + s - c,
-          p.x + c - s,
-          p.y + s + c,
-          p.x - c - s,
-          p.y - s + c,
-        ]).fill({ color: p.color, alpha: curAlpha });
+      const shape = this.shapes[p.shape];
+      let g = this.pool[visible];
+      if (!g) {
+        g = new Graphics(shape);
+        this.pool.push(g);
+        this.view.addChild(g);
+      } else if (g.context !== shape) {
+        g.context = shape;
       }
+      g.visible = true;
+      g.position.set(p.x, p.y);
+      g.scale.set(curSize / (p.shape === 'ring' ? 48 : 8));
+      g.rotation = p.rot;
+      g.tint = p.color;
+      g.alpha = curAlpha;
+      visible++;
     }
+    for (let i = visible; i < this.visibleCount; i++) this.pool[i].visible = false;
+    this.visibleCount = visible;
   }
 
   clear(): void {
     this.active.length = 0;
     this.overwriteIdx = 0;
-    this.hadParticles = false;
-    this.view.clear();
+    for (let i = 0; i < this.visibleCount; i++) this.pool[i].visible = false;
+    this.visibleCount = 0;
+  }
+
+  destroy(): void {
+    this.clear();
+    this.view.destroy({ children: true });
+    for (const shape of Object.values(this.shapes)) shape.destroy();
+    this.pool.length = 0;
   }
 }

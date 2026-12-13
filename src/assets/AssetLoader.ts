@@ -13,6 +13,20 @@ import type {
   ZombieDef,
 } from '../types/game';
 
+const MIB = 1024 * 1024;
+const touchDevice = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0;
+
+// Seed exports missing part of the plant. Baked once with scripts/render-portraits.mjs.
+export const FULL_PORTRAIT_IDS = [
+  26, 28, 32, 42, 43, 309, 914, 915, 943, 951, 953, 960, 964, 965, 966,
+  969, 997, 1111, 1113, 1116, 1117, 1118, 1119, 1121, 1122, 1123, 1124, 1126, 1132, 1134,
+  1135, 1138, 1139, 1141, 1142, 1149, 1161, 1172, 1174, 1209, 1210, 1211, 1247, 1254, 1266,
+  1272, 1286, 1290, 1300, 1314, 1315, 1316, 1329, 1334, 1342, 1343, 1350, 1351, 1363, 1375,
+  1376, 1378, 1398, 1399, 1400, 1407, 1439, 1469, 1476, 1477, 1479, 1489, 1490, 1491, 1496,
+  1499,
+] as const;
+const fullPortraits = new Set<number>(FULL_PORTRAIT_IDS);
+
 export type AssetProgressCb = (ratio: number, detail: string, countText?: string) => void;
 
 interface BatchLoadTask {
@@ -187,6 +201,13 @@ class AssetLoader {
         },
       );
       onProgress?.(0.88, '正在解析植物、僵尸与音频索引...');
+      // Additional frames from the bundled bullet sheet. The generic export
+      // maps red star to a fireball and ultimate star to a translucent trail.
+      Object.assign(catalog.bullets, {
+        rollingnut: 2, debris: 4, frostspike: 17, redstar: 42, ultimatestar: 43,
+        sunpea: 8, sunspark: 165, cob: 65, firecob: 68, icecob: 69,
+        lightspike: 95, quickice: 208, quicklight: 209, blazepea: 87,
+      });
       this._catalog = catalog;
       this._audioManifest = await audioPromise;
       onProgress?.(1, '资源索引就绪');
@@ -222,6 +243,9 @@ class AssetLoader {
   }
 
   getPlantPortraitUrl(id: number): string | null {
+    // The card export clips both wheels. Use the full transparent adventure icon.
+    if (id === 1120) return 'assets/ui/adv/CobCannon.webp';
+    if (fullPortraits.has(id)) return `assets/portraits/full/p_${id}.webp`;
     const p = this.getPlant(id);
     if (p?.portrait) {
       return `assets/portraits/plants/${p.portrait}`;
@@ -377,10 +401,11 @@ class AssetLoader {
             }
           } else {
             const fresh = await this.decodeHtmlImage(url);
-            if (fresh) {
+            if (fresh && !src.destroyed) {
               src.resource = fresh;
             }
           }
+          if (tex.destroyed || src.destroyed) continue;
           src.autoGarbageCollect = false;
           try {
             src.unload();
@@ -442,6 +467,12 @@ class AssetLoader {
           return null;
         }
         const data = (await res.json()) as RigData;
+        // The exported prefab leaves its money burst on top of the face at rest.
+        // Only the shoot2 clip should switch it on.
+        if (key === 'plant:1142') {
+          const burst = data.nodes.find(node => node.name === 'SuperEffect');
+          if (burst) burst.a = 0;
+        }
         const atlasTex = await this.loadTexture(data.atlas);
         if (!atlasTex) {
           return null;
@@ -586,7 +617,7 @@ class AssetLoader {
         });
       }
       if (p?.portrait) {
-        const portUrl = `assets/portraits/plants/${p.portrait}`;
+        const portUrl = this.getPlantPortraitUrl(p.id)!;
         if (!this._domImgCache.has(portUrl)) {
           tasks.push({
             key: `dom:${portUrl}`,
@@ -616,7 +647,11 @@ class AssetLoader {
     const { config, initialPlantIds, zombieIds, skipSeedChooser, needGraves } = opts;
     const tasks: BatchLoadTask[] = [];
     const addTex = (url: string, label: string) => {
-      if (!this._texCache.has(url)) {
+      const cached = this._texCache.get(url);
+      if (cached) {
+        this._texCache.delete(url);
+        this._texCache.set(url, cached);
+      } else {
         tasks.push({ key: `tex:${url}`, label, run: () => this.loadTexture(url) });
       }
     };
@@ -747,13 +782,13 @@ class AssetLoader {
         });
       }
       if (p?.portrait) {
-        addDom(`assets/portraits/plants/${p.portrait}`, `正在加载植物头像：${p.name}`);
+        addDom(this.getPlantPortraitUrl(p.id)!, `正在加载植物头像：${p.name}`);
       }
     }
     for (const pid of (opts.visiblePortraitPlantIds ?? []).slice(0, 24)) {
       const p = this.getPlant(pid);
       if (p?.portrait) {
-        addDom(`assets/portraits/plants/${p.portrait}`, `正在加载选卡图标：${p.name}`);
+        addDom(this.getPlantPortraitUrl(p.id)!, `正在加载选卡图标：${p.name}`);
       }
     }
 
@@ -867,50 +902,43 @@ class AssetLoader {
     await this.runBatchWithProgress(tasks, undefined, 6);
   }
 
-  /**
-   * LRU eviction keeping common rigs, UI/bullet textures, and retained rig atlases pinned
-   * while bounding long-session WebGL VRAM growth.
-   */
-  trimCaches(maxRigs = 80, maxTextures = 160): void {
-    const nonCommonKeys: string[] = [];
-    for (const k of this._rigCache.keys()) {
-      if (!k.startsWith('common:')) {
-        nonCommonKeys.push(k);
-      }
-    }
-    const rigExcess = nonCommonKeys.length - maxRigs;
-    if (rigExcess > 0) {
-      for (let i = 0; i < rigExcess; i++) {
-        const key = nonCommonKeys[i];
-        const rig = this._rigCache.get(key);
-        this._rigCache.delete(key);
-        if (rig) {
-          for (const st of rig.spriteTextures) {
-            st.destroy(false);
-          }
-          rig.atlasTexture.destroy(true);
-          this._texCache.delete(rig.data.atlas);
-        }
-      }
-    }
+  /** The in-battle almanac shares the loader with a paused, still-visible board. */
+  retainedRigKeys(): Set<string> {
+    return new Set([...this._rigCache.keys(), ...this._rigPromises.keys()]);
+  }
 
-    if (this._texCache.size > maxTextures) {
-      const pinnedUrls = new Set<string>();
-      for (const rig of this._rigCache.values()) {
-        pinnedUrls.add(rig.data.atlas);
-      }
-      for (const [url, tex] of [...this._texCache.entries()]) {
-        if (this._texCache.size <= maxTextures) break;
-        if (
-          pinnedUrls.has(url) ||
-          url.startsWith('assets/ui/') ||
-          url.startsWith('assets/bullets/')
-        ) {
-          continue;
-        }
-        this._texCache.delete(url);
-        tex.destroy(true);
-      }
+  /** A single atlas can cost 6 MiB. Count its decoded pixels once, not once per frame. */
+  trimRigCache(retain?: ReadonlySet<string>, maxRigs = 80, maxBytes = (touchDevice ? 64 : 96) * MIB): void {
+    const rigs = [...this._rigCache.values()].filter(rig => !rig.key.startsWith('common:'));
+    const bytes = (rig: LoadedRig) => rig.data.atlasW * rig.data.atlasH * 4;
+    let total = rigs.reduce((sum, rig) => sum + bytes(rig), 0);
+    let count = rigs.length;
+    for (const rig of rigs) {
+      if (count <= maxRigs && total <= maxBytes) break;
+      if (retain?.has(rig.key)) continue;
+      count--;
+      total -= bytes(rig);
+      this._rigCache.delete(rig.key);
+      this._texCache.delete(rig.data.atlas);
+      for (const frame of rig.spriteTextures) frame.destroy(false);
+      rig.atlasTexture.destroy(true);
+    }
+  }
+
+  /** Called only between screens. Keep rig sources, the interface and projectiles intact. */
+  trimCaches(maxRigs = 80, maxTextures = 160): void {
+    this.trimRigCache(undefined, maxRigs);
+    const pinned = new Set([...this._rigCache.values()].map(rig => rig.data.atlas));
+    const loose = [...this._texCache.entries()].filter(([url]) =>
+      !pinned.has(url) && !url.startsWith('assets/ui/') && !url.startsWith('assets/bullets/'));
+    // A 2048×2048 lawn alone costs 16 MiB. Keep room for one or two recent scenes.
+    const limit = (touchDevice ? 18 : 36) * MIB;
+    let total = loose.reduce((sum, [, tex]) => sum + tex.width * tex.height * 4, 0);
+    for (const [url, tex] of loose) {
+      if (this._texCache.size <= maxTextures && total <= limit) break;
+      total -= tex.width * tex.height * 4;
+      this._texCache.delete(url);
+      tex.destroy(true);
     }
   }
 }

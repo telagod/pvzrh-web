@@ -1,0 +1,63 @@
+.bh-gold-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 43;
+  pointer-events: none;
+}
+.bh-gold-layer button {
+  pointer-events: auto;
+  position: absolute;
+  font-weight: 900;
+  color: #fff1a1;
+  border: 2px solid #d59a36;
+  background: linear-gradient(#683914, #361b09);
+  box-shadow: inset 0 2px #ffdf7d4d, 0 2px 3px #2d120aa3;
+}
+#bh-gold {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  left: 10px;
+  top: 84px;
+  width: 98px;
+  height: 42px;
+  border-radius: 10px;
+}
+#bh-gold b { font-size: 15px; line-height: 16px; }
+#bh-gold small { font-size: 10px; display: block; }
+#bh-gold > img { width: 27px; height: 27px; object-fit: contain; }
+#bh-gold i {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  height: 26px;
+  top: 2px;
+  left: 100%;
+  min-width: 65px;
+  font-size: 14px;
+  background: #2a1a0bcc;
+  color: #ffe891;
+  border-radius: 16px;
+  opacity: 0;
+  pointer-events: none;
+  font-style: normal;
+}
+#bh-gold i img { width: 22px; height: 22px; object-fit: contain; }
+.bh-gold-layer .bh-gold-tag {
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: 13px;
+  height: 29px;
+  min-width: 67px;
+  padding: 0 5px;
+  border-radius: 11px;
+  color: #522505;
+  background: linear-gradient(#fffaa3, #edb040);
+  border-color: #774310;
+}
+.bh-gold-layer .bh-gold-tag.power { color: #f4ffd2; background: linear-gradient(#82ad2c, #34631e); border-color: #d9e579; }
+.bh-gold-layer .bh-gold-tag.waiting { background: #403530e8; border-color: #b09e7d; color: #f6ddbe; }
+#bh-gold.active { background: linear-gradient(#fff1a0, #edb039); border-color: #6f3e0a; color: #542900; }
+.bh-gold-layer button:is(:hover, :focus-visible) { filter: brightness(1.17); }

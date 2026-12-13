@@ -1,7 +1,7 @@
 import { Application, Container, Sprite } from 'pixi.js';
 import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
-import { VIEW_H, VIEW_W } from '../engine/BoardEngine';
+import { VIEW_H, VIEW_W } from '../utils/viewport';
 import { attachPixiRecovery } from '../render/pixiRecovery';
 import {
   DIFFICULTY_LEVELS,

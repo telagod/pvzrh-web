@@ -46,7 +46,9 @@ function getTrackGroups(clip: RigClip): TrackGroup[] {
       }
       let channels = nodes.get(node);
       if (!channels) {
-        channels = {};
+        // Avoid a different object layout for every subset of animated channels.
+        channels = { x: undefined, y: undefined, rot: undefined, sx: undefined, sy: undefined,
+          a: undefined, sp: undefined, al: undefined, fyRot: undefined };
         nodes.set(node, channels);
       }
       channels[key] = values;
@@ -94,6 +96,9 @@ export class UnityAnimator {
   readonly clips: Record<string, RigClip>;
   private readonly restStates: RigNode[];
   private readonly workStates: EvalNodeState[];
+  private readonly allNodes: number[];
+  private readonly poseNodes: number[] = [];
+  private layoutDirty = true;
 
   baseClip: RigClip | null = null;
   baseTime = 0;
@@ -109,6 +114,7 @@ export class UnityAnimator {
     this.rig = rig;
     this.clips = rig.rig.data.clips;
     this.restStates = rig.rig.data.nodes;
+    this.allNodes = this.restStates.map((_, i) => i);
     this.workStates = this.restStates.map((n) => ({
       x: n.x,
       y: n.y,
@@ -151,6 +157,7 @@ export class UnityAnimator {
     if (!forceRestart && this.baseClip === clip && this.baseLoop === loop && this.baseReturnClip === null) {
       return true;
     }
+    if (clip !== this.baseClip) this.layoutDirty = true;
     this.baseClip = clip;
     this.baseLoop = loop;
     this.baseFinished = false;
@@ -163,6 +170,7 @@ export class UnityAnimator {
   playBaseOneShot(name: string, returnClip = 'idle', speed = 1): boolean {
     const clip = this.clips[name.toLowerCase()];
     if (!clip) return false;
+    if (clip !== this.baseClip) this.layoutDirty = true;
     this.baseClip = clip;
     this.baseLoop = false;
     this.baseFinished = false;
@@ -192,6 +200,7 @@ export class UnityAnimator {
       this.overlays[idx] = layer;
     } else {
       this.overlays.push(layer);
+      this.layoutDirty = true;
     }
     this.fireEventsBetween(clip, -0.0001, 0);
     return true;
@@ -202,6 +211,7 @@ export class UnityAnimator {
     const clip = this.clips[name.toLowerCase()];
     if (!clip) return false;
     if (this.overlays.some((o) => o.loop && o.clip === clip)) return true;
+    this.layoutDirty = true;
     this.overlays.push({
       clip,
       time: clip.dur > 0 ? startOffset % clip.dur : 0,
@@ -212,6 +222,7 @@ export class UnityAnimator {
   }
 
   clearOverlay(clearLoops = false): void {
+    if (this.overlays.length) this.layoutDirty = true;
     if (clearLoops) {
       this.overlays.length = 0;
     } else {
@@ -232,6 +243,7 @@ export class UnityAnimator {
 
   update(dt: number): void {
     if (dt <= 0) return;
+    if (!this.layoutDirty && !this.overlays.length && (this.baseSpeed === 0 || this.baseFinished)) return;
 
     if (this.baseClip && !this.baseFinished) {
       const prev = this.baseTime;
@@ -280,6 +292,7 @@ export class UnityAnimator {
       } else if (next >= dur) {
         this.fireEventsBetween(ov.clip, prev, dur + 0.001);
         this.overlays.splice(i, 1);
+        this.layoutDirty = true;
       } else {
         this.fireEventsBetween(ov.clip, prev, next);
         ov.time = next;
@@ -346,19 +359,39 @@ export class UnityAnimator {
   }
 
   evaluateAndApply(): void {
-    const nCount = this.restStates.length;
-    for (let i = 0; i < nCount; i++) {
-      const r = this.restStates[i];
-      const w = this.workStates[i];
-      w.x = r.x;
-      w.y = r.y;
-      w.rot = r.rot;
-      w.sx = r.sx;
-      w.sy = r.sy;
-      w.a = r.a;
-      w.sp = r.sp;
-      w.al = r.al;
-      w.fyRot = 1;
+    // A layer change must restore bones that the previous pose animated.
+    // Between changes only visit nodes with channels in the active clips.
+    let ids = this.poseNodes;
+    if (this.layoutDirty) {
+      this.layoutDirty = false;
+      const touched = new Set<number>();
+      const addClip = (clip: RigClip) => {
+        for (const group of getTrackGroups(clip)) {
+          for (const { node } of group.tracks) if (this.workStates[node]) touched.add(node);
+        }
+      };
+      if (this.baseClip) addClip(this.baseClip);
+      for (const overlay of this.overlays) addClip(overlay.clip);
+      this.poseNodes.length = 0;
+      for (const id of touched) this.poseNodes.push(id);
+      ids = this.allNodes;
+    }
+    // An unchanged, single base clip assigns every one of its sampled
+    // channels. Only layered poses need a fresh rest pose before blending.
+    if (ids === this.allNodes || this.overlays.length) {
+      for (const i of ids) {
+        const r = this.restStates[i];
+        const w = this.workStates[i];
+        w.x = r.x;
+        w.y = r.y;
+        w.rot = r.rot;
+        w.sx = r.sx;
+        w.sy = r.sy;
+        w.a = r.a;
+        w.sp = r.sp;
+        w.al = r.al;
+        w.fyRot = 1;
+      }
     }
     if (this.baseClip) {
       this.applyClipTrack(this.baseClip, this.baseTime, false);
@@ -366,7 +399,7 @@ export class UnityAnimator {
     for (const ov of this.overlays) {
       this.applyClipTrack(ov.clip, ov.time, Boolean(ov.clip.additive));
     }
-    for (let i = 0; i < nCount; i++) {
+    for (const i of ids) {
       const w = this.workStates[i];
       this.rig.applyNodeState(i, w.x, w.y, w.rot, w.sx, w.sy, w.a, w.sp, w.al, w.fyRot);
     }

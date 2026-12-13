@@ -127,12 +127,13 @@ export function readProfileBackup(raw: unknown): Partial<SaveProfile> {
     if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' || isCount(v))) invalid(key);
     patch[key] = value.map(String);
   }
-  for (const key of ['bestSurvivalFlags', 'bestSurvivalRounds'] as const) {
+  for (const key of ['bestSurvivalFlags', 'bestSurvivalRounds', 'classicGoals'] as const) {
     const value = raw[key];
     if (value === undefined) continue;
     if (!isRecord(value)) invalid(key);
     patch[key] = Object.fromEntries(Object.entries(value).map(([id, count]) => {
       const n = numeric(count);
+      if (key === 'classicGoals' && (!/^(?:[1-9]|[1-3][0-9]|4[0-5])$/.test(id) || n > 3)) invalid(key);
       if (!isCount(n) || (key === 'bestSurvivalFlags' && !isCount(numeric(id)))) invalid(key);
       return [id, n];
     }));
