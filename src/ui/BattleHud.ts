@@ -139,6 +139,9 @@ export class BattleHud {
 
   mount(): void {
     const stage = this.deps.config.adventureIndex;
+    const levelLabel = stage
+      ? `冒险 ${Math.ceil(stage / 9)}-${(stage - 1) % 9 + 1} · ${this.deps.config.scene.label}`
+      : this.deps.config.title;
     if (stage) {
       this.previousGoals = saveManager.current.classicGoals[stage] ?? 0;
       for (const id of saveManager.current.discoveredFusions) this.knownFusions.add(id);
@@ -155,14 +158,12 @@ export class BattleHud {
       <div class="bh-shell" id="bh-shell" style="display:none">
         <div class="bh-top-row">
           <div class="bh-seedbank-official ${isIz ? 'is-iz' : ''}" id="bh-seedbank-wrap" style="${isConv ? 'display:none' : ''}">
-            <img class="bh-bank-bg" src="assets/ui/seed_bank.webp" alt="" />
             <div class="bh-sun-slot" id="bh-sun-slot"><span id="bh-sun-val">150</span></div>
             <div class="bh-cards" id="bh-cards"></div>
           </div>
 
           <div class="bh-conveyor-wrap" id="bh-conveyor-wrap" style="${isConv ? '' : 'display:none'}">
-            <img class="bh-conv-bg" src="assets/ui/conveyor_backdrop.webp" alt="" />
-            <img class="bh-conv-belt" src="assets/ui/conveyor_belt.webp" alt="" />
+            <div class="bh-conv-belt" aria-hidden="true"></div>
             <div class="bh-conv-track" id="bh-conv-track"></div>
           </div>
 
@@ -257,7 +258,7 @@ export class BattleHud {
 
         <div class="bh-bottom-bar">
           <div class="bh-mode-badge" id="bh-mode-badge" style="display:none"></div>
-          <div class="bh-level-name">${escHtml(this.deps.config.title)}</div>
+          <div class="bh-level-name" title="${escHtml(this.deps.config.title)}">${escHtml(levelLabel)}</div>
           ${
             isIz
               ? ''
@@ -699,7 +700,8 @@ export class BattleHud {
     }
 
     if (this.maLiangPad) {
-      this.maLiangPad.updateInk(snap.maliangInk);
+      this.maLiangPad.update(snap.maliangInk, snap.selectedCardIndex >= 0 || snap.shovelActive ||
+        snap.gloveActive || snap.hammerActive || snap.fertilizerActive || snap.wheelbarrowActive);
     }
 
     this.toastContainer.classList.toggle('beside-boss', Boolean(snap.activeBoss));
@@ -819,7 +821,7 @@ export class BattleHud {
         this.conveyorTrack.appendChild(btn);
         this.conveyorElMap.set(c.uid, btn);
       }
-      btn.style.left = `${Math.round(c.progress * 88 * 10) / 10}%`;
+      btn.style.setProperty('--position', c.progress.toFixed(3));
       btn.classList.toggle('selected', idx === snap.selectedCardIndex);
     });
   }
@@ -833,7 +835,6 @@ export class BattleHud {
       btn.className = 'bh-iz-card';
       btn.title = `${z?.name ?? ''} (${c.cost} 阳光) [${SLOT_KEYS[idx] ?? ''}]`;
       btn.innerHTML = `
-        <img class="iz-frame" src="assets/ui/almanac_zombie_window.webp" alt="" />
         <img class="iz-port" src="assets/portraits/zombies/${z?.portrait || `z_${c.zombieId}.webp`}" alt="" />
         <span class="iz-cost">${c.cost}</span>
       `;
@@ -1132,7 +1133,7 @@ export class BattleHud {
           <div class="pvz-tomb-inner">
             <div class="pvz-tomb-hdr">${hdr}</div>
             <div class="bh-end-hero ${unlockedHtml ? 'has-unlock' : ''}">
-              <img class="${won ? 'bh-trophy-img' : 'bh-gameover-img'}" src="assets/ui/${won ? 'trophy.webp' : 'gameover.webp'}" alt="" />
+              <img class="${won ? 'bh-trophy-img' : 'bh-gameover-img'}" src="assets/ui/${won ? 'victory-cup.svg' : 'gameover.webp'}" alt="" />
               ${unlockedHtml}
             </div>
             <div class="bh-end-stats">

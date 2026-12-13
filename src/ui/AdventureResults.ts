@@ -5,7 +5,7 @@ import { saveManager } from '../save/SaveManager';
 import type { BattleStats, BattleToolId, BoardConfig, HudSnapshot } from '../types/game';
 import type { BattleHudDeps } from './BattleHud';
 import { CAMPAIGN_TIPS, goldDeckTip } from './campaignTips';
-import { escHtml, getGroundThumbUrl } from './levelsCatalog';
+import { escHtml } from './levelsCatalog';
 import './AdventureResults.css';
 
 function star(active: boolean): string {
@@ -78,8 +78,8 @@ export function showAdventureResults(host: HTMLElement, deps: BattleHudDeps, won
     ${discoveries.map(plantPrize).join('')}</div>` : '';
   host.innerHTML = `<div class="pvz-modal-backdrop">
     <section class="ar-result ${won ? 'won' : 'lost'}" role="dialog" aria-modal="true" aria-labelledby="ar-title">
-      <header style="background-image:url('${getGroundThumbUrl(config.scene.id)}')">
-        <img class="ar-hero" src="${won ? 'assets/ui/trophy.webp' : (villain ?? 'assets/portraits/zombies/z_0.webp')}" alt="" />
+      <header style="background-image:url('assets/bg/${config.scene.bg}')">
+        <img class="ar-hero" src="${won ? 'assets/ui/victory-cup.svg' : (villain ?? 'assets/portraits/zombies/z_0.webp')}" alt="" />
         <div><small>经典冒险　${stageName} · ${escHtml(config.scene.label)}</small>
           <h2 id="ar-title">${end ? '经典冒险通关！' : won ? '关卡胜利！' : '草坪失守'}</h2></div>
         ${won ? '<span class="ar-coins"><img src="assets/ui/modes/coin_gold.webp" alt="金币" />+120</span>' : ''}

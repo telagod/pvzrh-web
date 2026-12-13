@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { after, beforeEach, test } from 'node:test';
 import { createServer } from 'vite';
 
@@ -1422,6 +1422,47 @@ test('fog uses eight cloud frames and recomputes light per tile only when the fi
   layer.destroy();
 });
 
+test('almanac previews have short, distinct labels for the visible actions of every rig', async () => {
+  const { clipLabel } = await vite.ssrLoadModule('/src/ui/clipLabel.ts');
+  for (const kind of ['plants', 'zombies']) {
+    const root = new URL(`../public/assets/rigs/${kind}/`, import.meta.url);
+    for (const file of await readdir(root)) {
+      if (!file.endsWith('.json')) continue;
+      const { clips } = JSON.parse(await readFile(new URL(file, root)));
+      const labels = Object.keys(clips).slice(0, 5).map(clipLabel);
+      assert.equal(new Set(labels).size, labels.length, file);
+      assert.ok(labels.every(label => label.length <= 3 && !label.startsWith('动作')), file);
+    }
+  }
+  assert.equal(clipLabel('unknown_animation_from_new_pack', 4), '动作5');
+});
+
+test('canvas density follows the displayed size, including fractional desktop and high-DPI phone scales', async () => {
+  const { backingScale } = await vite.ssrLoadModule('/src/render/StageCanvas.ts');
+  assert.equal(backingScale(1066, 1066, 1), 1);
+  assert.equal(backingScale(1279.2, 1066, 1), 1279 / 1066);
+  assert.equal(backingScale(1918.8, 1066, 1), 1919 / 1066);
+  assert.equal(backingScale(692.9, 1066, 2), 1386 / 1066);
+  assert.equal(backingScale(213.24, 196, 1.5), 320 / 196);
+  assert.equal(backingScale(692.9, 1066, 1), 1);
+  assert.equal(backingScale(3840, 1066, 2), 2);
+});
+
+test('resizing a battle preserves load reductions but tracks the viewport when running at full quality', async () => {
+  const { BattleResolution } = await vite.ssrLoadModule('/src/render/BattleResolution.ts');
+  const quality = new BattleResolution(1);
+  quality.setMaximum(1.8);
+  assert.equal(quality.current, 1.8);
+  for (let i = 0; i < 60; i++) quality.sample(50);
+  assert.equal(quality.current, 1.3);
+  quality.setMaximum(2);
+  assert.equal(quality.current, 1.3);
+  quality.setMaximum(1.25);
+  assert.equal(quality.current, 1.25);
+  quality.setMaximum(1);
+  assert.equal(quality.current, 1);
+});
+
 test('adaptive backing resolution ignores stalls, recovers gradually and avoids rapid oscillation', async () => {
   const { BattleResolution } = await vite.ssrLoadModule('/src/render/BattleResolution.ts');
   const quality = new BattleResolution(2);
@@ -1674,6 +1715,21 @@ test('all nine Mix Potato recipes consume only the neighboring ingredients and p
     board.destroyPlantInstance(pot);
   }
   assert.equal(board.fusions, 9);
+});
+
+test('rapid summons and simultaneous vase reveals leave all twelve conveyor cards selectable', async t => {
+  const board = await cherryBattle(t);
+  for (const maliangMode of [true, false]) {
+    board.config.maliangMode = maliangMode;
+    board.config.vasebreakerConfig = maliangMode ? undefined : { vases: [] };
+    board.conveyorCards = Array.from({ length: 12 }, (_, i) => ({ plantId: 0, uid: i, progress: 0.96 }));
+    for (const dt of [0, 0.05, 5]) {
+      board.advanceConveyor(dt);
+      const xs = board.conveyorCards.map(c => Math.round(c.progress * 1000) / 1000 * (524 - 40));
+      assert.ok(xs[0] >= 0 && xs.at(-1) + 40 <= 524);
+      assert.ok(xs.slice(1).every((x, i) => x - xs[i] >= 40));
+    }
+  }
 });
 
 test('conveyor copies follow their own uid when the preceding card is used', async t => {

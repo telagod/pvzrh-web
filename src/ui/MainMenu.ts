@@ -2,7 +2,7 @@ import { Application, Container, Sprite } from 'pixi.js';
 import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { VIEW_H, VIEW_W } from '../utils/viewport';
-import { attachPixiRecovery } from '../render/pixiRecovery';
+import { measureCanvas, mountCanvas } from '../render/StageCanvas';
 import {
   DIFFICULTY_LEVELS,
   clampDifficulty,
@@ -68,7 +68,7 @@ export class MainMenu {
       preference: 'webgl',
       autoDensity: true,
       gcActive: false,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: measureCanvas(this.pixiHost),
     });
 
     if (this.destroyed) {
@@ -77,11 +77,7 @@ export class MainMenu {
     }
 
     this.app = app;
-    this.cleanupRecovery = attachPixiRecovery(app);
-    app.canvas.style.width = '100%';
-    app.canvas.style.height = '100%';
-    app.canvas.style.display = 'block';
-    this.pixiHost.appendChild(app.canvas);
+    this.cleanupRecovery = mountCanvas(app, this.pixiHost);
 
     await Promise.allSettled([
       assets.loadTexture('assets/ui/ocean.webp'),
@@ -101,8 +97,7 @@ export class MainMenu {
     if (oceanTex) {
       const sp = new Sprite(oceanTex);
       sp.position.set(-51.9, -2.4);
-      sp.width = 1153.9;
-      sp.height = 522.4;
+      sp.scale.set(1153.9 / oceanTex.width);
       scene.addChild(sp);
     }
 
@@ -111,8 +106,7 @@ export class MainMenu {
       for (const startX of [5.0, 1184.2]) {
         const cl = new Sprite(cloudTex);
         cl.position.set(startX, 27.4);
-        cl.width = 1065.5;
-        cl.height = 168.0;
+        cl.scale.set(1065.5 / cloudTex.width);
         cl.alpha = 0.94;
         scene.addChild(cl);
         this.clouds.push(cl);
@@ -124,8 +118,7 @@ export class MainMenu {
       const wa = new Sprite(waterTex);
       wa.anchor.set(0.5);
       wa.position.set(175.4, 279.5);
-      wa.width = 235.9;
-      wa.height = 111.4;
+      wa.scale.set(235.9 / waterTex.width);
       this.waterBaseScaleX = wa.scale.x;
       this.waterBaseScaleY = wa.scale.y;
       scene.addChild(wa);
@@ -137,8 +130,7 @@ export class MainMenu {
       const en = new Sprite(endoTex);
       en.anchor.set(0.5);
       en.position.set(189.2, 280.1);
-      en.width = 121.5;
-      en.height = 121.5;
+      en.scale.set(121.5 / endoTex.height);
       scene.addChild(en);
       this.endoflameSprite = en;
     }
@@ -147,8 +139,7 @@ export class MainMenu {
     if (beachTex) {
       const be = new Sprite(beachTex);
       be.position.set(-51.9, 479.7);
-      be.width = 1153.9;
-      be.height = 148.0;
+      be.scale.set(1153.9 / beachTex.width);
       scene.addChild(be);
     }
 
@@ -157,9 +148,7 @@ export class MainMenu {
       const sh = new Sprite(shadowTex);
       sh.anchor.set(0.5);
       sh.position.set(1039.8, 219.6);
-      sh.width = 43.9;
-      sh.height = 38.6;
-      sh.scale.x = -Math.abs(sh.scale.x);
+      sh.scale.set(-43.9 / shadowTex.width, 43.9 / shadowTex.width);
       scene.addChild(sh);
     }
 
@@ -168,9 +157,7 @@ export class MainMenu {
       const sq = new Sprite(squalourTex);
       sq.anchor.set(0.5);
       sq.position.set(1039.8, 211.5);
-      sq.width = 43.9;
-      sq.height = 38.6;
-      sq.scale.x = -Math.abs(sq.scale.x);
+      sq.scale.set(-43.9 / squalourTex.width, 43.9 / squalourTex.width);
       this.squalourBaseScaleX = Math.abs(sq.scale.x);
       this.squalourBaseScaleY = Math.abs(sq.scale.y);
       sq.eventMode = 'static';

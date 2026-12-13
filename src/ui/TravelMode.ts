@@ -200,7 +200,7 @@ export class TravelMode {
             <button class="trv-diff-pill ${trv.mode === 'cursed' ? 'active' : ''}" data-trv-mode="cursed">诅咒难度</button>
           </div>
 
-          <div class="trv-stage-banner" style="background-image:url('${getGroundThumbUrl(sc.sceneId)}')">
+          <div class="trv-stage-banner" style="background-image:url('assets/bg/${assets.getScene(sc.sceneId)?.bg ?? 'Day_1400x600.webp'}')">
             <div class="trv-stage-overlay">
               <div class="trv-round-badge">${modeLabel} · 第 ${round}/21 轮</div>
               <div class="trv-scene-name">${escHtml(sc.label)}</div>

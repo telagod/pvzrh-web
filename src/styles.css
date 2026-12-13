@@ -108,8 +108,24 @@ body.force-landscape #stage-shell {
   pointer-events: none;
 }
 
+/* Lay out text at its final size to avoid seams between border slices.
+   Gecko paints sliced frames at a different scale under CSS zoom, so
+   keep the whole layer on the same transform in that engine. */
+@supports (zoom: 1) and (not (-moz-appearance: none)) {
+  #ui-root {
+    transform: none;
+    zoom: var(--ui-scale, 1);
+  }
+}
+
 #ui-root > * {
   pointer-events: auto;
+}
+
+/* Icons stay proportional even when two skins use different source sizes.
+   Terrain thumbnails explicitly opt into cropping with object-fit: cover. */
+img {
+  object-fit: contain;
 }
 
 button {
@@ -149,7 +165,7 @@ button:disabled {
 .pvz-stone-btn img {
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: contain;
   display: block;
 }
 
@@ -189,8 +205,8 @@ button:disabled {
   justify-content: center;
   font-size: 14px;
   font-weight: 900;
-  background: url('/assets/ui/buttonbig.webp') center / 100% 100% no-repeat;
   border: none;
+  border-image: url('/assets/ui/buttonbig.webp') 0 16 fill / 0 15px stretch;
   color: #4ade80;
   text-shadow: 0 2px 3px #000;
   flex-shrink: 0;
@@ -220,7 +236,7 @@ button:disabled {
   width: 100%;
   height: 100%;
   display: block;
-  object-fit: fill;
+  object-fit: contain;
 }
 
 .pvz-packet .pkt-portrait {
@@ -525,7 +541,7 @@ button:disabled {
 }
 
 .mm-overlay > img {
-  object-fit: fill;
+  object-fit: contain;
   display: block;
 }
 
@@ -533,7 +549,7 @@ button:disabled {
 .mm-small-stone img {
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: contain;
   display: block;
 }
 
@@ -786,7 +802,7 @@ button:disabled {
   left: 805.8px;
   top: 524.7px;
   width: 48.0px;
-  height: 22.0px;
+  height: 24px;
   z-index: 44;
 }
 
@@ -957,6 +973,7 @@ button:disabled {
 .pvz-tomb-dialog.pause .btn-wood-big {
   height: 30px;
   font-size: 12.5px;
+  border-image-width: 0 10px;
 }
 
 .pause-links {
@@ -969,7 +986,7 @@ button:disabled {
   flex: 1;
   width: auto;
   min-height: 38px;
-  background-image: url('/assets/ui/buttonsmall.webp');
+  border-image: url('/assets/ui/buttonsmall.webp') 0 16 fill / 0 13px stretch;
 }
 
 .pvz-tomb-dialog.pause .pvz-tomb-done-btn {
@@ -1003,7 +1020,7 @@ button:disabled {
 .pvz-tomb-done-btn img {
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: contain;
 }
 
 .pvz-tomb-done-btn span {
@@ -1020,7 +1037,8 @@ button:disabled {
   -webkit-appearance: none;
   width: 148px;
   height: 18px;
-  background: url('/assets/ui/options_sliderslot.webp') center / 100% 10px no-repeat;
+  background: transparent;
+  border-image: url('/assets/ui/options_sliderslot.webp') 0 12 fill / 0 16px stretch;
   outline: none;
   cursor: pointer;
 }
@@ -1286,9 +1304,16 @@ button:disabled {
   position: absolute;
   inset: 0;
   background-color: #191d2e;
-  background-size: 100% 100%;
+  background-size: cover;
   background-position: center;
   overflow: clip;
+}
+
+/* The original parchment is 800 × 600. Only extend the plain middle
+   strip, leaving the masonry, cracked corners and stains at native size. */
+.ls-chal-mode,
+.aby-screen {
+  border-image: url('/assets/ui/challenge_bg.webp') 0 270 fill / 0 270px stretch;
 }
 
 /* ----- Shared 1:1 Unity `111x111` Challenge_Window Card ----- */
@@ -1323,7 +1348,8 @@ button:disabled {
   filter: saturate(1.15) brightness(1.12);
 }
 
-.ls-unity-card .win-ground {
+.ls-unity-card .win-ground,
+.ls-unity-card .win-icon.scene {
   position: absolute;
   left: 16.6px;
   top: 4.2px;
@@ -1345,6 +1371,11 @@ button:disabled {
   pointer-events: none;
 }
 
+.ls-unity-card .win-icon.scene {
+  /* The subject is in the top three quarters of each square category tile. */
+  object-position: center top;
+}
+
 .ls-unity-card.star-card .win-icon {
   left: 22px;
   top: 8px;
@@ -1356,7 +1387,6 @@ button:disabled {
   position: relative;
   width: 111px;
   height: 111px;
-  object-fit: fill;
   display: block;
   z-index: 3;
 }
@@ -1569,7 +1599,6 @@ button:disabled {
 .ls-unity-arrow img {
   width: 106.6px;
   height: 60px;
-  object-fit: fill;
   display: block;
   pointer-events: none;
 }
@@ -1617,7 +1646,6 @@ button:disabled {
   top: -34px;
   width: 213.2px;
   height: 120px;
-  object-fit: fill;
   display: block;
   pointer-events: none;
 }
@@ -1823,20 +1851,24 @@ button:disabled {
 /* ----- Mode B: Explore Levels (`exploremenu`) ----- */
 .ls-exp-beam {
   position: absolute;
-  left: -73px;
-  width: 1212px;
-  height: 96px;
-  object-fit: fill;
+  left: 0;
+  right: 0;
+  height: 72px;
+  border-block: 3px solid #41200e;
+  background:
+    repeating-radial-gradient(ellipse 240px 8px at 25% 25%, transparent 6px, #451a0b1a 7px, transparent 9px),
+    linear-gradient(#bd743e, #99512a 8%, #7a3818 46%, #673015 94%, #482110);
+  box-shadow: inset 0 2px #e9a15a, inset 0 -2px #a3592d, 0 3px 6px #20110680;
   pointer-events: none;
   z-index: 2;
 }
 
 .ls-exp-beam.top {
-  top: -18px;
+  top: -2px;
 }
 
 .ls-exp-beam.bot {
-  top: 524px;
+  bottom: -2px;
 }
 
 .ls-exp-terrain-arrow {
@@ -1916,7 +1948,7 @@ button:disabled {
   padding: 0 12px;
   border: none;
   outline: none;
-  background: url('/assets/ui/editbox.webp') center / 100% 100% no-repeat;
+  border-image: url('/assets/ui/editbox.webp') 0 14 fill / 0 12px stretch;
   color: #fef3c7;
   font-size: 12px;
   font-weight: 700;
@@ -2104,13 +2136,6 @@ button:disabled {
   width: 118px;
 }
 
-.ls-unity-foot-btn img {
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  display: block;
-}
-
 .ls-unity-foot-btn span {
   position: absolute;
   font-size: 12px;
@@ -2123,7 +2148,7 @@ button:disabled {
   position: absolute;
   inset: 0;
   background-color: #1e140c;
-  background-size: 100% 100%;
+  background-size: cover;
   background-position: center;
   overflow: clip;
   z-index: 60;
@@ -2145,65 +2170,63 @@ button:disabled {
 /* Almanac Index Entry View */
 .alm-index-card-pair {
   position: absolute;
-  left: 32px;
-  right: 32px;
-  top: 184px;
+  inset: 143px 0 auto;
   display: flex;
   justify-content: center;
-  gap: 280px;
+  gap: 44px;
 }
 
 .alm-index-col {
-  width: 224px;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: rgba(20, 14, 10, 0.18);
+  width: 360px;
+  height: 284px;
+  padding-top: 12px;
+  border-image: url('/assets/ui/seed_chooser_bg.webp') 36 65 15 fill / 27px 49px 12px stretch;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   align-items: center;
-  gap: 12px;
+  gap: 18px;
+  filter: drop-shadow(0 5px 4px #24120561);
+}
+
+#alm-idx-zombies {
+  background: radial-gradient(ellipse at center, #393e58, #1e2031) center / calc(100% - 24px) calc(100% - 32px) no-repeat;
+  border-image: url('/assets/ui/almanac_zombie_card.webp') 35 23 27 21 / 27px 18px 21px 16px stretch;
 }
 
 .alm-index-preview {
-  width: 136px;
-  height: 136px;
+  width: 152px;
+  height: 152px;
   object-fit: contain;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 6px 6px #0008);
+  transition: transform .15s ease;
+}
+
+.alm-index-col:is(:hover, :focus-visible) .alm-index-preview {
+  transform: translateY(-4px);
 }
 
 .alm-index-enter-btn {
-  position: relative;
-  width: 190px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.alm-index-enter-btn img {
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-}
-
-.alm-index-enter-btn span {
-  position: absolute;
-  font-size: 14px;
+  width: 192px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  padding-bottom: 4px;
+  font-size: 16px;
   font-weight: 900;
-  color: #fef08a;
-  text-shadow: 0 1px 3px #000;
+  color: #492309;
 }
 
 .alm-index-note {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 92px;
+  bottom: 106px;
   text-align: center;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 800;
-  color: #fef3c7;
-  text-shadow: 0 2px 4px #000;
+  color: #512709;
+  text-shadow: 0 1px #ffe5a8;
 }
 
 /* Left Plant Category Sidebar */
@@ -2246,16 +2269,6 @@ button:disabled {
 .alm-z-filter-btn {
   width: 72px;
   height: 32px;
-}
-
-.alm-cat-btn img,
-.alm-z-filter-btn img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  display: block;
 }
 
 .alm-cat-btn span,
@@ -2306,37 +2319,22 @@ button:disabled {
   aspect-ratio: 76 / 82;
   border-radius: 5px;
   overflow: hidden;
+  border-image: url('/assets/ui/almanac_zombie_window.webp') 9 fill / 8px stretch;
 }
 
-.alm-z-frame,
-.alm-z-hl {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  display: block;
+.alm-z-card:is(:hover, :focus-visible, .active) {
+  background: #393b56;
+  border-image: url('/assets/ui/almanac_zombie_window2.webp') 12 fill / 9px stretch;
 }
 
-.alm-z-hl {
-  opacity: 0;
-  transition: opacity 0.1s ease;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.alm-z-card:hover .alm-z-hl,
-.alm-z-card.active .alm-z-hl {
-  opacity: 1;
-}
+.alm-z-card.active { outline: 2px solid #ffd654; }
 
 .alm-z-port {
-  position: relative;
-  z-index: 1;
-  display: block;
-  margin: 8% auto 0;
+  position: absolute;
+  top: 5%;
+  left: 11%;
   width: 78%;
-  height: 62%;
+  height: 61%;
   object-fit: contain;
 }
 
@@ -2353,18 +2351,20 @@ button:disabled {
 
 .alm-z-name {
   position: absolute;
-  z-index: 3;
   left: 3px;
   right: 3px;
-  bottom: 2px;
-  font-size: 9px;
+  bottom: 4px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
   font-weight: 700;
-  color: #f8fafc;
+  line-height: 1.15;
+  color: #fff;
+  background: #171829cf;
+  border-radius: 2px;
   text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  text-shadow: 0 1px 2px #000;
+  text-wrap: balance;
 }
 
 /* Flanking Flower Entry Navigation */
@@ -2439,7 +2439,6 @@ button:disabled {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
   z-index: 2;
   pointer-events: none;
 }
@@ -2461,19 +2460,27 @@ button:disabled {
 }
 
 .alm-clip-pill {
-  padding: 1px 4px;
-  border-radius: 4px;
-  font-size: 9px;
+  min-width: 0;
+  max-width: 56px;
+  height: 21px;
+  flex: 1;
+  padding: 0 2px;
+  border-radius: 5px;
+  font-size: 11px;
   font-weight: 800;
+  line-height: 1.1;
   white-space: nowrap;
-  background: rgba(15, 23, 42, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #162133f2;
+  border: 1px solid #b5b4a285;
   color: #f1f5f9;
 }
 
+.alm-clip-pill:is(:hover, :focus-visible) { border-color: #ffe588; }
+
 .alm-clip-pill.active {
-  background: #16a34a;
-  border-color: #4ade80;
+  background: #246516;
+  border-color: #d1ef84;
+  color: #fffcc4;
 }
 
 .alm-card-title {
@@ -2505,15 +2512,16 @@ button:disabled {
 
 .alm-info-parchment {
   position: absolute;
-  left: 19px;
+  left: 20px;
   top: 197px;
-  width: 249px;
-  height: 210px;
+  width: 238px;
+  height: 205px;
   z-index: 4;
   overflow-y: auto;
   padding: 4px 6px;
   color: #291808;
-  font-size: 11px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
   line-height: 1.42;
 }
 
@@ -2623,6 +2631,12 @@ button:disabled {
 #alm-back-index {
   left: 16px;
   width: 108px;
+  padding-left: 20px;
+  border-image: url('/assets/ui/almanac_index_btn.webp') 0 10 0 26 fill / 0 12px 0 31px stretch;
+}
+
+#alm-back-index:is(:hover, :focus-visible) {
+  border-image-source: url('/assets/ui/almanac_index_btn_hl.webp');
 }
 
 #alm-tab-plants {
@@ -2633,24 +2647,15 @@ button:disabled {
   left: 264px;
 }
 
-.alm-idx-btn img,
-.alm-close-official img {
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  display: block;
-}
-
 .alm-idx-btn span {
-  position: absolute;
-  font-size: 11px;
+  padding-bottom: 3px;
+  font-size: 12px;
   font-weight: 900;
-  color: #fef3c7;
-  text-shadow: 0 1px 2px #000;
+  color: #482207;
 }
 
 .alm-idx-btn.active span {
-  color: #fde047;
+  color: #963905;
 }
 
 .alm-zombie-filters {
@@ -2668,7 +2673,7 @@ button:disabled {
   padding: 0 12px;
   border: none;
   outline: none;
-  background: url('/assets/ui/editbox.webp') center / 100% 100% no-repeat;
+  border-image: url('/assets/ui/editbox.webp') 0 14 fill / 0 12px stretch;
   color: #fef3c7;
   font-size: 12px;
   font-weight: 700;
@@ -2679,17 +2684,23 @@ button:disabled {
 }
 
 .alm-close-official {
+  position: absolute;
   left: 884px;
   top: 560px;
   width: 139px;
   height: 33px;
+  padding: 0 21px 3px 0;
+  border-image: url('/assets/ui/almanac_close.webp') 0 28 0 9 fill / 0 33px 0 11px stretch;
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
+.alm-close-official:is(:hover, :focus-visible) {
+  border-image-source: url('/assets/ui/almanac_close_hl.webp');
+}
+
 .alm-close-official span {
-  position: absolute;
   font-size: 13px;
   font-weight: 900;
   color: #1e1b4b;
@@ -2771,6 +2782,7 @@ button:disabled {
   position: relative;
   width: 716px;
   height: 78px;
+  border-image: url('/assets/ui/seed_bank.webp') 0 12 0 76 fill / 0 11px 0 67px stretch;
   display: flex;
   align-items: center;
 }
@@ -2779,26 +2791,17 @@ button:disabled {
   position: relative;
   width: 548px;
   height: 72px;
+  border-image: url('/assets/ui/seed_bank.webp') 0 12 0 76 fill / 0 10px 0 62px stretch;
   display: flex;
   align-items: center;
   flex-shrink: 0;
-}
-
-.sc-bank-bg,
-.bh-bank-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  pointer-events: none;
 }
 
 .sc-sun-slot,
 .bh-sun-slot {
   position: relative;
   z-index: 2;
-  width: 10%;
+  width: 67px;
   height: 100%;
   display: flex;
   align-items: flex-end;
@@ -2806,6 +2809,8 @@ button:disabled {
   padding-bottom: 5px;
   flex-shrink: 0;
 }
+
+.bh-sun-slot { width: 62px; }
 
 .sc-sun-slot span,
 .bh-sun-slot span {
@@ -2829,8 +2834,7 @@ button:disabled {
   min-width: 0;
   gap: 1px;
   overflow-x: auto;
-  padding-left: 5px;
-  padding-right: 5px;
+  padding-inline: 3px 4px;
 }
 
 .sc-main-row {
@@ -2842,15 +2846,7 @@ button:disabled {
   position: relative;
   width: 472px;
   height: 504px;
-}
-
-.sc-board-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  pointer-events: none;
+  border-image: url('/assets/ui/seed_chooser_bg.webp') 36 65 15 fill / 35px 63px 15px stretch;
 }
 
 .sc-board-inner {
@@ -2884,6 +2880,7 @@ button:disabled {
 }
 .sc-categories .sc-mini-tab { flex: 1; height: 26px; }
 .sc-categories .sc-mini-tab.active {
+  border-image: none;
   color: #fffbca;
   border-radius: 6px;
   background: linear-gradient(#89b443, #497222 85%);
@@ -2895,11 +2892,25 @@ button:disabled {
 .sc-mini-tab {
   padding: 4px 7px;
   border: none;
-  background: url('/assets/ui/seed_chooser_btn2.webp') center / 100% 100% no-repeat;
   font-size: 11px;
   font-weight: 900;
   color: #3f2209;
   white-space: nowrap;
+}
+
+/* Protect the bevel at either end on both short and long labels. */
+.ls-unity-foot-btn,
+.alm-index-enter-btn,
+.alm-idx-btn,
+.alm-cat-btn,
+.alm-z-filter-btn,
+.sc-mini-tab {
+  border-image: url('/assets/ui/seed_chooser_btn2.webp') 0 12 fill / 0 12px stretch;
+}
+
+.alm-index-col:is(:hover, :focus-visible) .alm-index-enter-btn,
+:is(.ls-unity-foot-btn, .alm-idx-btn, .alm-cat-btn, .alm-z-filter-btn, .sc-mini-tab):is(:hover, :focus-visible, .active) {
+  border-image-source: url('/assets/ui/seed_chooser_btn2_glow.webp');
 }
 
 .sc-info-popover {
@@ -2966,7 +2977,6 @@ button:disabled {
 
 .sc-mini-tab:hover,
 .sc-mini-tab.active {
-  background-image: url('/assets/ui/seed_chooser_btn2_glow.webp');
   color: #7c2d12;
 }
 
@@ -2995,6 +3005,7 @@ button:disabled {
 }
 .sc-route img { width: 22px; height: 20px; object-fit: contain; }
 .sc-route[aria-pressed="true"] {
+  border-image: none;
   background: linear-gradient(#8ab83d, #4d7923);
   border-radius: 7px;
   box-shadow: inset 0 0 0 1.5px #cfed79, 0 2px 3px #160900;
@@ -3091,7 +3102,7 @@ button:disabled {
 .sc-rock-official img {
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: contain;
 }
 
 .sc-rock-official span {
@@ -3112,7 +3123,7 @@ button:disabled {
   padding: 8px 10px 10px;
   display: flex;
   flex-direction: column;
-  background: url('/assets/ui/seed_chooser_bg.webp') center / 100% 100% no-repeat;
+  border-image: url('/assets/ui/seed_chooser_bg.webp') 36 65 15 fill / 33px 59px 14px stretch;
   filter: drop-shadow(2px 5px 5px #24150277);
   color: #54290e;
   font-size: 13px;
@@ -3349,25 +3360,17 @@ button:disabled {
   flex-shrink: 0;
   overflow: hidden;
   border-radius: 6px;
-}
-
-.bh-conv-bg {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
-  pointer-events: none;
+  border-image: url('/assets/ui/conveyor_backdrop.webp') 7 8 10 fill / 6px 7px 8px stretch;
 }
 
 .bh-conv-belt {
   position: absolute;
   left: 10px;
   right: 10px;
-  bottom: 5px;
-  width: calc(100% - 20px);
+  bottom: 7px;
   height: 16px;
-  object-fit: fill;
+  /* The source contains six rows of 16px rollers. Show one row. */
+  background: url('/assets/ui/conveyor_belt.webp') left top repeat-x;
   pointer-events: none;
 }
 
@@ -3380,9 +3383,11 @@ button:disabled {
 }
 
 .bh-conv-card {
+  --packet-width: 40px;
   position: absolute !important;
+  left: calc((100% - var(--packet-width)) * var(--position));
   top: 0;
-  width: 44px !important;
+  width: var(--packet-width) !important;
   height: 56px !important;
   transition: left 0.1s linear;
 }
@@ -3392,6 +3397,7 @@ button:disabled {
   position: relative;
   width: 48px;
   height: 58px;
+  border-image: url('/assets/ui/almanac_zombie_window.webp') 9 fill / 6px stretch;
   flex-shrink: 0;
   border-radius: 4px;
   overflow: hidden;
@@ -3405,14 +3411,6 @@ button:disabled {
 
 .bh-iz-card.unaffordable {
   filter: grayscale(0.75) brightness(0.6);
-}
-
-.bh-iz-card .iz-frame {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: fill;
 }
 
 .bh-iz-card .iz-port {
@@ -3548,7 +3546,6 @@ button:disabled {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
 }
 
 .bh-tool-bank .tool-ico {
@@ -3700,7 +3697,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   border: none;
-  background: url('/assets/ui/buttonsmall.webp') center / 100% 100% no-repeat;
+  border-image: url('/assets/ui/buttonsmall.webp') 0 18 fill / 0 11px stretch;
   font-size: 11.5px;
   font-weight: 900;
   white-space: nowrap;
@@ -3806,6 +3803,13 @@ button:disabled {
 }
 
 .bh-level-name {
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.12;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: 800;
   color: #fde68a;
   overflow: hidden;
@@ -3855,14 +3859,14 @@ button:disabled {
 
 .bh-flagmeter {
   position: relative;
-  width: 130px;
+  flex: none;
+  width: 132px;
   height: 20px;
 }
 
 .bh-flagmeter .fm-bg {
   width: 100%;
   height: 100%;
-  object-fit: fill;
   display: block;
 }
 
@@ -3878,9 +3882,9 @@ button:disabled {
 }
 
 .fm-fill-wrap .fm-fill {
-  width: 130px;
+  flex: none;
+  width: 132px;
   height: 100%;
-  object-fit: fill;
 }
 
 .bh-flagmeter .fm-flag {
@@ -4118,7 +4122,7 @@ button:disabled {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
+  object-fit: contain;
 }
 
 .zg-coin-ico {
@@ -4199,9 +4203,9 @@ button:disabled {
 
 .zg-slot-btn {
   position: absolute;
-  transform: translate(-50%, -84%);
+  transform: translate(-50%, -86%);
   width: 118px;
-  height: 132px;
+  height: 138px;
   pointer-events: auto;
   background: transparent;
   border: none;
@@ -4214,15 +4218,17 @@ button:disabled {
 }
 
 .zg-slot-btn.empty {
+  transform: translate(-50%, -56%);
+  height: 84px;
   justify-content: center;
 }
 
 .zg-empty-ring {
   padding: 8px 12px;
   border-radius: 999px;
-  border: 2px dashed rgba(255, 255, 255, 0.35);
-  background: rgba(15, 23, 42, 0.42);
-  color: rgba(255, 255, 255, 0.78);
+  border: 2px dashed rgba(255, 255, 255, 0.6);
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff6d6;
   font-size: 11px;
   font-weight: 800;
 }
@@ -4276,7 +4282,6 @@ button:disabled {
   align-items: center;
   gap: 3px;
   cursor: pointer;
-  animation: zgCoinBob 1.3s ease-in-out infinite alternate;
 }
 
 .zg-coin-drop.diamond {
@@ -4288,6 +4293,7 @@ button:disabled {
   width: 22px;
   height: 22px;
   object-fit: contain;
+  animation: zgCoinBob 1.3s ease-in-out infinite alternate;
 }
 
 .zg-coin-drop span {
@@ -4297,8 +4303,7 @@ button:disabled {
 }
 
 @keyframes zgCoinBob {
-  from { transform: translate(-50%, -50%); }
-  to { transform: translate(-50%, -58%); }
+  to { transform: translateY(-2px); }
 }
 
 .zg-shop-dialog {
@@ -4428,7 +4433,7 @@ button:disabled {
   position: relative;
   width: 100%;
   height: 100%;
-  background-size: 100% 100%;
+  background-size: cover;
   background-position: center;
   display: flex;
   flex-direction: column;
@@ -4615,8 +4620,13 @@ button:disabled {
 
 .trv-run-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+.trv-run-actions .btn-wood-big {
+  width: 100%;
+  font-size: 14px;
 }
 
 .trv-run-right {
@@ -4908,6 +4918,8 @@ button:disabled {
 }
 
 /* ==================== ABYSS MODE ==================== */
+.aby-screen { padding-top: 20px; gap: 14px; }
+
 .aby-grid {
   flex: 1;
   min-height: 0;
@@ -4942,8 +4954,12 @@ button:disabled {
 }
 
 .aby-stage-card.locked {
-  opacity: 0.52;
+  background: rgba(33, 30, 45, 0.78);
   cursor: not-allowed;
+}
+
+.aby-stage-card.locked :is(.aby-sc-icon, .aby-sc-ground) {
+  filter: grayscale(0.55) brightness(0.76);
 }
 
 .aby-sc-ground {
@@ -4988,11 +5004,11 @@ button:disabled {
 
 .aby-sc-lock {
   position: absolute;
-  left: 50%;
-  top: 38%;
-  transform: translate(-50%, -50%);
-  width: 28px;
-  height: 28px;
+  right: 9px;
+  top: 9px;
+  width: 24px;
+  height: 24px;
+  filter: drop-shadow(0 1px 2px #100c08);
 }
 
 .aby-footer {
@@ -5342,6 +5358,7 @@ button:disabled {
 
 .ml-hdr {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 5px;
   font-size: 12px;
@@ -5361,6 +5378,17 @@ button:disabled {
   color: #38bdf8;
 }
 
+.ml-pad:has([aria-expanded="false"]) {
+  bottom: 4px;
+  padding-block: 4px;
+}
+
+.ml-hdr::after { content: '▾'; }
+.ml-hdr[aria-expanded="false"]::after { content: '▴'; }
+.ml-hdr[aria-expanded="false"] ~ :not(.ml-ink-track) { display: none; }
+.ml-hdr[aria-expanded="false"] ~ .ml-ink-track { margin-bottom: 0; }
+#bh-maliang-host:not(:empty) + .bh-tool-hint { left: 195px; max-width: 283px; }
+
 .ml-ink-track {
   height: 5px;
   border-radius: 999px;
@@ -5377,10 +5405,11 @@ button:disabled {
 
 .ml-canvas {
   display: block;
-  width: 100%;
+  width: 156px;
   height: 114px;
+  margin: 0 auto;
   border-radius: 6px;
-  border: 1.5px solid #78350f;
+  outline: 1.5px solid #78350f;
   touch-action: none;
   cursor: crosshair;
 }

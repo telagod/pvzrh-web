@@ -2,7 +2,7 @@ import { Application, Container, Graphics, Sprite } from 'pixi.js';
 import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { VIEW_H, VIEW_W } from '../utils/viewport';
-import { attachPixiRecovery } from '../render/pixiRecovery';
+import { measureCanvas, mountCanvas } from '../render/StageCanvas';
 import { UnityAnimator } from '../render/UnityAnimator';
 import { UnityRigInstance } from '../render/UnityRigInstance';
 import { saveManager } from '../save/SaveManager';
@@ -15,16 +15,20 @@ export interface ZenGardenDeps {
 
 type GardenTool = 'water' | 'fertilizer' | 'bugspray' | 'music' | 'glove' | 'sell';
 
-const SLOT_COORDS: { x: number; y: number }[] = [
-  { x: 210, y: 318 },
-  { x: 428, y: 318 },
-  { x: 646, y: 318 },
-  { x: 864, y: 318 },
-  { x: 210, y: 516 },
-  { x: 428, y: 516 },
-  { x: 646, y: 516 },
-  { x: 864, y: 516 },
+// Coordinates mark the bottom of a pot on the 1066×600 stage. The three
+// greenhouse backgrounds share a bench, the 4:3 mushroom art has eight beds.
+const BENCH_SLOTS = [
+  { x: 320, y: 254 }, { x: 461, y: 254 }, { x: 605, y: 254 }, { x: 746, y: 254 },
+  { x: 301, y: 421 }, { x: 452, y: 421 }, { x: 614, y: 421 }, { x: 765, y: 421 },
 ];
+const MUSHROOM_SLOTS = [
+  { x: 560, y: 171 }, { x: 528, y: 315 }, { x: 788, y: 298 }, { x: 364, y: 399 },
+  { x: 657, y: 423 }, { x: 195, y: 507 }, { x: 449, y: 539 }, { x: 693, y: 562 },
+];
+
+function gardenSlots(scene: GardenSaveState['scene']) {
+  return scene === 'mushroom' ? MUSHROOM_SLOTS : BENCH_SLOTS;
+}
 
 const SCENE_ORDER: GardenSaveState['scene'][] = ['day', 'morning', 'night', 'mushroom'];
 const SCENE_META: Record<GardenSaveState['scene'], { label: string; tex: string }> = {
@@ -62,8 +66,7 @@ interface DroppedCoin {
   id: number;
   kind: 'silver' | 'gold' | 'diamond';
   value: number;
-  x: number;
-  y: number;
+  slot: number;
 }
 
 /**
@@ -119,7 +122,7 @@ export class ZenGarden {
       preference: 'webgl',
       autoDensity: true,
       gcActive: false,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: measureCanvas(this.pixiHost),
     });
 
     if (this.destroyed) {
@@ -128,15 +131,9 @@ export class ZenGarden {
     }
 
     this.app = app;
-    this.cleanupRecovery = attachPixiRecovery(app);
-    app.canvas.style.width = '100%';
-    app.canvas.style.height = '100%';
-    app.canvas.style.display = 'block';
-    this.pixiHost.appendChild(app.canvas);
+    this.cleanupRecovery = mountCanvas(app, this.pixiHost);
 
     const bg = new Sprite(assets.getCachedTexture(activeSceneTex));
-    bg.width = VIEW_W;
-    bg.height = VIEW_H;
     this.bgSprite = bg;
 
     app.stage.addChild(bg, this.slotLayer);
@@ -181,9 +178,7 @@ export class ZenGarden {
       let dropped = false;
       for (const pl of g.plants) {
         if (this.droppedCoins.length >= 10) break;
-        const alreadyOnSlot = this.droppedCoins.some(
-          (c) => Math.abs(c.x - (SLOT_COORDS[pl.slot].x + 36)) < 25 && Math.abs(c.y - (SLOT_COORDS[pl.slot].y - 14)) < 25,
-        );
+        const alreadyOnSlot = this.droppedCoins.some(c => c.slot === pl.slot);
         if (alreadyOnSlot) continue;
         if (pl.need === 'happy' || pl.stage >= 2) {
           if (now - pl.lastCoinAt >= 6500) {
@@ -209,15 +204,13 @@ export class ZenGarden {
   }
 
   private spawnCoinAtSlot(slotIdx: number, kind: DroppedCoin['kind']): void {
-    const pos = SLOT_COORDS[slotIdx];
-    if (!pos) return;
+    if (!gardenSlots(saveManager.current.garden.scene)[slotIdx]) return;
     const value = kind === 'diamond' ? 150 : kind === 'gold' ? 50 : 25;
     this.droppedCoins.push({
       id: this.nextDropId++,
       kind,
       value,
-      x: pos.x + 36,
-      y: pos.y - 14,
+      slot: slotIdx,
     });
   }
 
@@ -225,19 +218,13 @@ export class ZenGarden {
     if (!this.app || this.destroyed) return;
     const g = saveManager.current.garden;
 
-    if (this.bgSprite) {
-      const targetScene = g.scene;
-      const targetTex = SCENE_META[targetScene].tex;
-      const tex = assets.getCachedTexture(targetTex);
-      if (tex) {
-        this.bgSprite.texture = tex;
-      } else {
-        void assets.loadTexture(targetTex).then((loaded) => {
-          if (loaded && !this.destroyed && this.bgSprite && saveManager.current.garden.scene === targetScene) {
-            this.bgSprite.texture = loaded;
-          }
-        });
-      }
+    const tex = assets.getCachedTexture(SCENE_META[g.scene].tex);
+    if (tex && this.bgSprite) {
+      const scale = Math.max(VIEW_W / tex.width, VIEW_H / tex.height);
+      this.bgSprite.texture = tex;
+      this.bgSprite.scale.set(scale);
+      // Preserve the bottom row of beds while framing the mushroom clearing.
+      this.bgSprite.position.set((VIEW_W - tex.width * scale) / 2, (VIEW_H - tex.height * scale) * 0.83);
     }
 
     const activeUids = new Set(g.plants.map((p) => p.uid));
@@ -251,7 +238,7 @@ export class ZenGarden {
     }
 
     for (const pl of g.plants) {
-      const pos = SLOT_COORDS[pl.slot];
+      const pos = gardenSlots(g.scene)[pl.slot];
       if (!pos) continue;
       let rec = this.renderedMap.get(pl.uid);
       if (rec) {
@@ -272,8 +259,7 @@ export class ZenGarden {
       if (potTex) {
         const potSp = new Sprite(potTex);
         potSp.anchor.set(0.5, 0.88);
-        potSp.width = 86;
-        potSp.height = 89;
+        potSp.scale.set(86 / potTex.width);
         container.addChild(potSp);
       }
 
@@ -295,12 +281,18 @@ export class ZenGarden {
       }
       if (rigData) {
         const rig = new UnityRigInstance(rigData);
-        const sc = STAGE_SCALES[pl.stage] ?? 0.48;
+        const animator = new UnityAnimator(rig, 'idle');
+        const box = rig.computeLocalBounds();
+        // Leave the need badge and neighboring slots clear even at full growth.
+        const mature = STAGE_SCALES[3];
+        const fit = Math.min(mature, 96 / Math.max(1, box.width), 61 / Math.max(1, box.height));
+        const sc = fit * (STAGE_SCALES[pl.stage] ?? 0.48) / mature;
         rig.container.scale.set(sc);
-        rig.container.position.set(0, -32);
+        const offset = -(box.minX + box.maxX) * sc * 0.5;
+        rig.container.position.set(Math.max(-10, Math.min(10, offset)), -29 - box.maxY * sc);
         container.addChild(rig.container);
         rec.rig = rig;
-        rec.animator = new UnityAnimator(rig, 'idle');
+        rec.animator = animator;
       }
     }
   }
@@ -322,7 +314,7 @@ export class ZenGarden {
       ? 'assets/ui/modes/watering_can_gold.webp'
       : 'assets/ui/modes/watering_can.webp';
 
-    const slotsHtml = SLOT_COORDS.map((pos, slotIdx) => {
+    const slotsHtml = gardenSlots(g.scene).map((pos, slotIdx) => {
       const pl = bySlot.get(slotIdx);
       if (!pl) {
         const canDrop = this.activeTool === 'glove' && this.gloveSourceUid !== null;
@@ -415,6 +407,7 @@ export class ZenGarden {
   private renderCoinsDom(): void {
     const layer = this.uiRoot.querySelector('#zg-coins-layer');
     if (!layer) return;
+    const slots = gardenSlots(saveManager.current.garden.scene);
     layer.innerHTML = this.droppedCoins
       .map((c) => {
         const icon =
@@ -424,7 +417,7 @@ export class ZenGarden {
               ? 'assets/ui/modes/coin_gold.webp'
               : 'assets/ui/modes/coin_silver.webp';
         return `
-          <button class="zg-coin-drop ${c.kind}" style="left:${c.x}px;top:${c.y}px" data-zg-coin="${c.id}" title="点击拾取 +${c.value} 金币">
+          <button class="zg-coin-drop ${c.kind}" style="left:${slots[c.slot].x + 45}px;top:${slots[c.slot].y - 19}px" data-zg-coin="${c.id}" title="点击拾取 +${c.value} 金币">
             <img src="${icon}" alt="" />
             <span>+${c.value}</span>
           </button>
@@ -506,10 +499,17 @@ export class ZenGarden {
       this.deps.onBack();
     });
 
-    this.uiRoot.querySelector('#zg-next-scene')?.addEventListener('click', () => {
+    this.uiRoot.querySelector('#zg-next-scene')?.addEventListener('click', async () => {
       const cur = saveManager.current.garden;
       const idx = SCENE_ORDER.indexOf(cur.scene);
       const next = SCENE_ORDER[(idx + 1) % SCENE_ORDER.length];
+      const key = SCENE_META[next].tex;
+      const tex = assets.getCachedTexture(key) ?? await assets.loadTexture(key);
+      if (this.destroyed || saveManager.current.garden.scene !== cur.scene) return;
+      if (!tex) {
+        this.showToast('场景加载失败，请重试');
+        return;
+      }
       saveManager.updateGarden({ scene: next });
       audio.playSfx('Tap', 0.75, 40);
       void this.syncPixiPlants();
@@ -684,7 +684,7 @@ export class ZenGarden {
     const g = structuredClone(prof.garden) as GardenSaveState;
     const findFreeSlot = () => {
       const used = new Set(g.plants.map((p) => p.slot));
-      for (let i = 0; i < SLOT_COORDS.length; i++) {
+      for (let i = 0; i < gardenSlots(g.scene).length; i++) {
         if (!used.has(i)) return i;
       }
       return -1;

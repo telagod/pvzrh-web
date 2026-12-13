@@ -5,7 +5,7 @@ import { buildFusionPlans, type FusionPlan } from '../engine/FusionPlans';
 import { SILVER_UPGRADES } from '../engine/Marigold';
 import { saveManager } from '../save/SaveManager';
 import type { BoardConfig, DeckSlot } from '../types/game';
-import { escHtml, formatUnityRichText, getGroundThumbUrl } from './levelsCatalog';
+import { escHtml, formatUnityRichText } from './levelsCatalog';
 
 const notes: Record<number, string> = {
   900: '每 30 秒召唤友军，水上召唤机械海豚。魅惑 5 次后消失，让附近魅后菇额外召唤一次。',
@@ -136,7 +136,7 @@ export function mountFusionGuide(host: HTMLElement, config: BoardConfig, slots: 
       return `<span title="${escHtml(name)}">${position}${portrait(id)}<small>${escHtml(name)}</small></span>`;
     }).join(twoRows ? '' : '<b>›</b>');
     page.innerHTML = `
-      <div class="fg-result" style="background-image:url('${getGroundThumbUrl(config.scene.id)}')">
+      <div class="fg-result" style="background-image:url('assets/bg/${config.scene.bg}')">
         <span class="fg-status">${known.has(plant.id) ? '已发现' : '待发现'}</span>
         <button class="fg-track" type="button" title="开战后提示下一张卡，点击提示即可选卡"></button>
         ${portrait(plan.result)}

@@ -76,7 +76,8 @@ class PvzWebApp {
       document.body.classList.toggle('force-landscape', isPortrait && isTouchPhone);
 
       const updateUiVar = () => {
-        const w = this.stageShell.clientWidth || VIEW_W;
+        const rect = this.stageShell.getBoundingClientRect();
+        const w = (isPortrait && isTouchPhone ? rect.height : rect.width) || VIEW_W;
         this.stageShell.style.setProperty('--ui-scale', String(w / VIEW_W));
       };
       updateUiVar();
@@ -85,8 +86,8 @@ class PvzWebApp {
     syncScale();
     tryLockLandscape();
     if (typeof ResizeObserver !== 'undefined') {
-      new ResizeObserver(() => {
-        const w = this.stageShell.clientWidth || VIEW_W;
+      new ResizeObserver(([entry]) => {
+        const w = entry.contentRect.width || VIEW_W;
         this.stageShell.style.setProperty('--ui-scale', String(w / VIEW_W));
       }).observe(this.stageShell);
     }

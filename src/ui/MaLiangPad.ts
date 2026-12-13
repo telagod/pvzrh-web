@@ -7,6 +7,9 @@ interface StrokePt {
   y: number;
 }
 
+const PAD_W = 156;
+const PAD_H = 114;
+
 const SHAPE_POOLS: Record<string, { label: string; ids: number[] }> = {
   circle: { label: '圆形', ids: [3, 1, 2, 13] },
   horiz: { label: '横线', ids: [0, 14, 18, 1005] },
@@ -26,6 +29,8 @@ export class MaLiangPad {
 
   private canvas!: HTMLCanvasElement;
   private ctx!: CanvasRenderingContext2D;
+  private toggle!: HTMLButtonElement;
+  private placing = false;
   private inkValEl!: HTMLElement;
   private inkFillEl!: HTMLElement;
   private hintEl!: HTMLElement;
@@ -41,13 +46,13 @@ export class MaLiangPad {
   private mount(): void {
     this.host.innerHTML = `
       <div class="ml-pad" id="ml-pad">
-        <div class="ml-hdr">
+        <button type="button" class="ml-hdr" aria-expanded="true" title="收起或展开画板">
           <img src="assets/ui/modes/maliang_pen.webp" alt="" />
           <span>神笔画板</span>
           <strong id="ml-ink-val">100</strong>
-        </div>
+        </button>
         <div class="ml-ink-track"><div class="ml-ink-fill" id="ml-ink-fill" style="width:100%"></div></div>
-        <canvas class="ml-canvas" id="ml-canvas" width="156" height="114"></canvas>
+        <canvas class="ml-canvas" id="ml-canvas" width="${PAD_W * 2}" height="${PAD_H * 2}"></canvas>
         <div class="ml-presets">
           <button class="ml-chip" data-shape="circle" title="画圆: 坚果/向日葵/樱桃">○圆</button>
           <button class="ml-chip" data-shape="horiz" title="画横: 豌豆/三线/超樱">─横</button>
@@ -62,8 +67,14 @@ export class MaLiangPad {
       </div>
     `;
 
+    this.toggle = this.host.querySelector('.ml-hdr')!;
+    this.toggle.addEventListener('click', () => {
+      this.toggle.setAttribute('aria-expanded', String(this.toggle.getAttribute('aria-expanded') !== 'true'));
+    });
     this.canvas = this.host.querySelector('#ml-canvas')!;
     this.ctx = this.canvas.getContext('2d')!;
+    // Keep strokes at design coordinates and rasterize this small pad at 2x.
+    this.ctx.scale(2, 2);
     this.inkValEl = this.host.querySelector('#ml-ink-val')!;
     this.inkFillEl = this.host.querySelector('#ml-ink-fill')!;
     this.hintEl = this.host.querySelector('#ml-hint')!;
@@ -74,7 +85,7 @@ export class MaLiangPad {
 
   private bindEvents(): void {
     const getPos = (e: PointerEvent): StrokePt =>
-      mapClientToCanvas(this.canvas, e.clientX, e.clientY, this.canvas.width, this.canvas.height);
+      mapClientToCanvas(this.canvas, e.clientX, e.clientY, PAD_W, PAD_H);
 
     this.canvas.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -200,13 +211,15 @@ export class MaLiangPad {
   private clearCanvas(): void {
     this.points = [];
     this.ctx.fillStyle = '#1e293b';
-    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.fillRect(0, 0, PAD_W, PAD_H);
     this.ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
     this.ctx.lineWidth = 1;
-    this.ctx.strokeRect(4, 4, this.canvas.width - 8, this.canvas.height - 8);
+    this.ctx.strokeRect(4, 4, PAD_W - 8, PAD_H - 8);
   }
 
-  updateInk(ink: number): void {
+  update(ink: number, placing: boolean): void {
+    if (placing && !this.placing) this.toggle.setAttribute('aria-expanded', 'false');
+    this.placing = placing;
     const val = Math.max(0, Math.min(100, Math.round(ink)));
     const label = `${val}/100`;
     if (this.inkValEl.textContent === label) return;

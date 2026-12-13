@@ -4,7 +4,8 @@ import { audio } from '../audio/AudioManager';
 import { ParticleSystem } from '../render/ParticleSystem';
 import { BattleResolution } from '../render/BattleResolution';
 import { FogField } from '../render/FogField';
-import { attachPixiRecovery, isContextLost } from '../render/pixiRecovery';
+import { isContextLost } from '../render/pixiRecovery';
+import { measureCanvas, mountCanvas, resizeCanvas } from '../render/StageCanvas';
 import { UnityAnimator } from '../render/UnityAnimator';
 import { UnityRigInstance } from '../render/UnityRigInstance';
 import { clampDifficulty, getDifficultyInfo } from '../save/difficulty';
@@ -515,7 +516,7 @@ export class BoardEngine {
     onProgress?.(0.04, '正在初始化战斗画布...');
 
     const app = new Application();
-    const quality = new BattleResolution(Math.min(2, Math.max(1, window.devicePixelRatio || 1)));
+    const quality = new BattleResolution(measureCanvas(this.hostEl));
     await app.init({
       width: VIEW_W,
       height: VIEW_H,
@@ -536,12 +537,8 @@ export class BoardEngine {
     this.app = app;
     let ready = false;
     const shouldTick = () => ready && this.phase !== 'paused' && this.phase !== 'won' && this.phase !== 'lost';
-    this.cleanupRecovery = attachPixiRecovery(app, shouldTick);
-    app.canvas.style.width = '100%';
-    app.canvas.style.height = '100%';
-    app.canvas.style.display = 'block';
+    this.cleanupRecovery = mountCanvas(app, this.hostEl, { quality, shouldTick });
     app.canvas.style.touchAction = 'none';
-    this.hostEl.appendChild(app.canvas);
 
     this.worldContainer.addChild(
       this.bgLayer,
@@ -665,10 +662,7 @@ export class BoardEngine {
 
     app.ticker.add((ticker) => {
       if (this.phase === 'playing' && quality.sample(ticker.elapsedMS)) {
-        app.renderer.resize(VIEW_W, VIEW_H, quality.current);
-        // autoDensity updates the inline dimensions when the store changes.
-        app.canvas.style.width = '100%';
-        app.canvas.style.height = '100%';
+        resizeCanvas(app, quality.current);
       }
       const dt = Math.min(0.05, ticker.deltaMS / 1000);
       this.tick(dt);
@@ -805,6 +799,19 @@ export class BoardEngine {
       plantId: pid,
       progress: initialProgress,
     });
+    this.advanceConveyor(0);
+  }
+
+  private advanceConveyor(dt: number): void {
+    // A chain of vases can reveal several cards in one frame. Reserve the
+    // space to the left of each new arrival before the next HUD snapshot.
+    const step = this.config.vasebreakerConfig || this.config.maliangMode ? 0.96 / 11 : 0.1;
+    let limit = 1;
+    for (let i = this.conveyorCards.length - 1; i >= 0; i--) {
+      const card = this.conveyorCards[i];
+      card.progress = Math.max(i * step, Math.min(limit, card.progress - dt * 0.28));
+      limit = card.progress - step;
+    }
   }
 
   private async spawnPrePlants(): Promise<void> {
@@ -1083,6 +1090,7 @@ export class BoardEngine {
       plantId,
       progress: 0.96,
     });
+    this.advanceConveyor(0);
     void assets.loadPlantRig(plantId);
     audio.playSfx(['Chime', 'Prize'], 0.85, 50);
     this.emitHud();
@@ -1153,6 +1161,7 @@ export class BoardEngine {
         plantId: vase.plantId,
         progress: 0.96,
       });
+      this.advanceConveyor(0);
       void assets.loadPlantRig(vase.plantId);
     }
     if (vase.zombieId !== undefined) {
@@ -3067,16 +3076,7 @@ export class BoardEngine {
 
     // Conveyor belt progression (plus revealed cards tray in Vasebreaker / MaLiang)
     if (this.config.conveyorMode) {
-      const step = this.config.vasebreakerConfig ? 0.088 : 0.1;
-      for (let i = 0; i < this.conveyorCards.length; i++) {
-        const card = this.conveyorCards[i];
-        const targetPos = i * step;
-        if (card.progress > targetPos) {
-          card.progress = Math.max(targetPos, card.progress - dt * 0.28);
-        } else {
-          card.progress = targetPos;
-        }
-      }
+      this.advanceConveyor(dt);
       if (!this.config.vasebreakerConfig && !this.config.maliangMode) {
         this.conveyorTimer -= dt;
         if (this.conveyorTimer <= 0) {

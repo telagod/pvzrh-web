@@ -3,13 +3,14 @@ import { assets, type AssetProgressCb } from '../assets/AssetLoader';
 import { audio } from '../audio/AudioManager';
 import { fusionSystem, GIANT_RECIPES } from '../engine/FusionSystem';
 import { GOLD_POWERS, SILVER_UPGRADES } from '../engine/Marigold';
-import { attachPixiRecovery } from '../render/pixiRecovery';
+import { measureCanvas, mountCanvas } from '../render/StageCanvas';
 import { UnityAnimator } from '../render/UnityAnimator';
 import { UnityRigInstance } from '../render/UnityRigInstance';
 import { getPlantUnlockHint } from '../save/plantUnlocks';
 import { saveManager } from '../save/SaveManager';
 import type { PlantDef, ZombieDef } from '../types/game';
-import { bindHoverImages, escHtml, getCardFrameUrl, getPlayablePlants, isBasePlant } from './levelsCatalog';
+import { clipLabel } from './clipLabel';
+import { escHtml, getCardFrameUrl, getPlayablePlants, isBasePlant } from './levelsCatalog';
 
 const PREV_W = 196;
 const PREV_H = 196;
@@ -28,11 +29,7 @@ type AlmanacFilter =
   | 'magnet'
   | 'z_ulti';
 
-/**
- * 1:1 Unity Almanac (`almanacmenu`, `almanacplantmenu`, `almanaczombiemenu`) featuring
- * the official Index entry screen, cutout detail card layering, expanded tag categories,
- * flanking flower prev/next nav, and bottom official rail.
- */
+/** The widescreen index and both lists share a single animated preview per open detail view. */
 export class Almanac {
   private readonly uiRoot: HTMLElement;
   private readonly onClose: () => void;
@@ -96,6 +93,7 @@ export class Almanac {
     this.view = nextView;
     this.filterTag = 'all';
     if (this.view === 'index') {
+      this.query = '';
       this.destroyPreview();
       this.renderIndex();
       return;
@@ -109,41 +107,26 @@ export class Almanac {
   }
 
   private renderIndex(): void {
-    const plantCnt = getPlayablePlants().length;
+    const plants = getPlayablePlants();
     const zombieCnt = Object.keys(assets.catalog.zombies).length;
+    const recipes = plants.reduce((n, p) => n + fusionSystem.getRecipesProducing(p.id).length, 0);
     this.uiRoot.innerHTML = `
-      <div class="alm-backdrop is-index-mode" style="background-image:url('assets/ui/almanac_index_bg.webp')">
-        <div class="alm-header-title">图鉴——索引</div>
-
+      <div class="alm-backdrop is-index-mode" style="background-image:url('assets/ui/almanac_plant_bg.webp')">
+        <div class="alm-header-title">图鉴索引</div>
         <div class="alm-index-card-pair">
-          <div class="alm-index-col">
-            <img class="alm-index-preview" src="assets/portraits/plants/p_0.webp" alt="植物" />
-            <button class="alm-index-enter-btn" id="alm-idx-plants">
-              <img src="assets/ui/almanac_index_btn.webp" data-base="assets/ui/almanac_index_btn.webp" data-hl="assets/ui/almanac_index_btn_hl.webp" alt="" />
-              <span>查看植物 (${plantCnt})</span>
-            </button>
-          </div>
-
-          <div class="alm-index-col">
-            <img class="alm-index-preview" src="assets/portraits/zombies/z_0.webp" alt="僵尸" />
-            <button class="alm-index-enter-btn" id="alm-idx-zombies">
-              <img src="assets/ui/almanac_index_btn.webp" data-base="assets/ui/almanac_index_btn.webp" data-hl="assets/ui/almanac_index_btn_hl.webp" alt="" />
-              <span>查看僵尸 (${zombieCnt})</span>
-            </button>
-          </div>
+          <button class="alm-index-col" id="alm-idx-plants">
+            <img class="alm-index-preview" src="assets/portraits/plants/p_0.webp" alt="" />
+            <span class="alm-index-enter-btn">查看植物 (${plants.length})</span>
+          </button>
+          <button class="alm-index-col" id="alm-idx-zombies">
+            <img class="alm-index-preview" src="assets/portraits/zombies/z_0.webp" alt="" />
+            <span class="alm-index-enter-btn">查看僵尸 (${zombieCnt})</span>
+          </button>
         </div>
-
-        <div class="alm-index-note">
-          当前已收录 ${plantCnt} 种可参战植物 · ${zombieCnt} 种僵尸（含 600+ 种实时融合配方图谱）
-        </div>
-
-        <button class="alm-close-official" id="alm-close" style="right:36px;bottom:22px;position:absolute" title="关闭图鉴">
-          <img src="assets/ui/almanac_close.webp" data-base="assets/ui/almanac_close.webp" data-hl="assets/ui/almanac_close_hl.webp" alt="关闭" />
-          <span>关闭</span>
-        </button>
+        <div class="alm-index-note">已收录 ${recipes} 条植物配方 · 点击配方中的头像，查看材料和后续融合</div>
+        <button class="alm-close-official" id="alm-close" title="关闭图鉴"><span>关闭</span></button>
       </div>
     `;
-    bindHoverImages(this.uiRoot);
     this.uiRoot.querySelector('#alm-idx-plants')?.addEventListener('click', () => {
       audio.playSfx('GraveButton', 0.8, 40);
       void this.enterView('plants');
@@ -190,15 +173,12 @@ export class Almanac {
 
         <div class="alm-bottom-rail">
           <button class="alm-idx-btn" id="alm-back-index" title="返回图鉴索引">
-            <img src="assets/ui/almanac_index_btn.webp" data-base="assets/ui/almanac_index_btn.webp" data-hl="assets/ui/almanac_index_btn_hl.webp" alt="" />
             <span>返回索引</span>
           </button>
           <button class="alm-idx-btn ${!isZ ? 'active' : ''}" id="alm-tab-plants">
-            <img src="assets/ui/almanac_index_btn${!isZ ? '_hl' : ''}.webp" data-base="assets/ui/almanac_index_btn.webp" data-hl="assets/ui/almanac_index_btn_hl.webp" alt="" />
             <span>植物图鉴 (${getPlayablePlants().length})</span>
           </button>
           <button class="alm-idx-btn ${isZ ? 'active' : ''}" id="alm-tab-zombies">
-            <img src="assets/ui/almanac_index_btn${isZ ? '_hl' : ''}.webp" data-base="assets/ui/almanac_index_btn.webp" data-hl="assets/ui/almanac_index_btn_hl.webp" alt="" />
             <span>僵尸图鉴 (${Object.keys(assets.catalog.zombies).length})</span>
           </button>
 
@@ -207,7 +187,6 @@ export class Almanac {
           <input class="alm-search" id="alm-search" type="search" placeholder="搜索名称 / 英文 / ID..." />
 
           <button class="alm-close-official" id="alm-close" title="关闭图鉴">
-            <img src="assets/ui/almanac_close.webp" data-base="assets/ui/almanac_close.webp" data-hl="assets/ui/almanac_close_hl.webp" alt="关闭" />
             <span>关闭</span>
           </button>
         </div>
@@ -215,7 +194,6 @@ export class Almanac {
     `;
 
     this.previewHost = this.uiRoot.querySelector('#alm-canvas-host');
-    bindHoverImages(this.uiRoot);
 
     this.uiRoot.querySelector('#alm-close')?.addEventListener('click', () => {
       audio.playSfx('ButtonClick', 0.8, 40);
@@ -274,7 +252,8 @@ export class Almanac {
   }
 
   private async initPreviewApp(): Promise<void> {
-    if (!this.previewHost || this.destroyed) return;
+    const host = this.previewHost;
+    if (!host || this.destroyed) return;
     const app = new Application();
     await app.init({
       width: PREV_W,
@@ -284,18 +263,14 @@ export class Almanac {
       preference: 'webgl',
       autoDensity: true,
       gcActive: false,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      resolution: measureCanvas(host, PREV_W),
     });
-    if (this.destroyed) {
+    if (this.destroyed || host !== this.previewHost) {
       app.destroy({ removeView: true }, { children: true, texture: false, textureSource: false });
       return;
     }
     this.previewApp = app;
-    this.cleanupRecovery = attachPixiRecovery(app);
-    app.canvas.style.width = '100%';
-    app.canvas.style.height = '100%';
-    app.canvas.style.display = 'block';
-    this.previewHost.appendChild(app.canvas);
+    this.cleanupRecovery = mountCanvas(app, host, { width: PREV_W, height: PREV_H });
 
     const gTex = assets.getCachedTexture('assets/ui/ground_day.webp');
     if (gTex) {
@@ -317,7 +292,7 @@ export class Almanac {
   }
 
   private async refreshListAndDetail(): Promise<void> {
-    if (this.view === 'index') return;
+    if (this.view === 'index' || this.destroyed) return;
     const isZ = this.view === 'zombies';
     const backdrop = this.uiRoot.querySelector<HTMLElement>('#alm-backdrop');
     if (backdrop) {
@@ -348,19 +323,6 @@ export class Almanac {
     const zTabBtn = this.uiRoot.querySelector<HTMLButtonElement>('#alm-tab-zombies');
     pTabBtn?.classList.toggle('active', !isZ);
     zTabBtn?.classList.toggle('active', isZ);
-    const pImg = pTabBtn?.querySelector('img');
-    const zImg = zTabBtn?.querySelector('img');
-    if (pImg) {
-      const pSrc = !isZ ? 'assets/ui/almanac_index_btn_hl.webp' : 'assets/ui/almanac_index_btn.webp';
-      pImg.src = pSrc;
-      pImg.dataset.base = pSrc;
-    }
-    if (zImg) {
-      const zSrc = isZ ? 'assets/ui/almanac_index_btn_hl.webp' : 'assets/ui/almanac_index_btn.webp';
-      zImg.src = zSrc;
-      zImg.dataset.base = zSrc;
-    }
-
     if (!isZ) {
       const allPlants = getPlayablePlants();
       const baseCnt = allPlants.filter((p) => isBasePlant(p.id)).length;
@@ -386,10 +348,8 @@ export class Almanac {
         ${chips
           .map(([k, lbl]) => {
             const act = this.filterTag === k;
-            const tex = act ? 'assets/ui/seed_chooser_btn2_glow.webp' : 'assets/ui/seed_chooser_btn2.webp';
             return `
               <button class="alm-cat-btn ${act ? 'active' : ''}" data-f="${k}">
-                <img src="${tex}" data-base="${tex}" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
                 <span>${lbl}</span>
               </button>
             `;
@@ -408,10 +368,8 @@ export class Almanac {
       zFilters.innerHTML = chips
         .map(([k, lbl]) => {
           const act = this.filterTag === k;
-          const tex = act ? 'assets/ui/seed_chooser_btn2_glow.webp' : 'assets/ui/seed_chooser_btn2.webp';
           return `
             <button class="alm-z-filter-btn ${act ? 'active' : ''}" data-f="${k}">
-              <img src="${tex}" data-base="${tex}" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
               <span>${lbl}</span>
             </button>
           `;
@@ -427,7 +385,6 @@ export class Almanac {
         void this.refreshListAndDetail();
       });
     });
-    bindHoverImages(filters);
 
     this.renderGrid();
     await this.renderDetail();
@@ -509,9 +466,7 @@ export class Almanac {
         .map(
           (z) => `
           <button class="alm-z-card ${z.id === this.selectedZombieId ? 'active' : ''}" data-id="${z.id}" title="${escHtml(z.name)} (#${z.id})">
-            <img class="alm-z-frame" src="assets/ui/almanac_zombie_window.webp" alt="" />
             <img class="alm-z-port" src="assets/portraits/zombies/${z.portrait || `z_${z.id}.webp`}" loading="lazy" alt="${escHtml(z.name)}" />
-            <img class="alm-z-hl" src="assets/ui/almanac_zombie_window2.webp" alt="" />
             <span class="alm-z-tier">T${z.tier}</span>
             <span class="alm-z-name">${escHtml(z.name)}</span>
           </button>
@@ -526,16 +481,15 @@ export class Almanac {
     if (!this.previewApp) return;
     anim.evaluateAndApply();
     const bounds = rInst.computeLocalBounds();
-    const padX = 24;
-    const padTop = 18;
-    const padBot = isPlant ? 52 : 40;
-    const maxW = PREV_W - padX * 2;
-    const maxH = PREV_H - padTop - padBot;
-    const scale = Math.min(1.16, Math.max(0.28, Math.min(maxW / Math.max(20, bounds.width), maxH / Math.max(20, bounds.height))));
-
+    // The opaque frame and clip buttons cover part of the 196px preview.
+    // Fit the complete pose inside the visible area, including oversized rigs.
+    const floor = isPlant ? 135 : 161;
+    const maxW = PREV_W - 40;
+    const maxH = floor - 21;
+    const scale = Math.min(1.16, maxW / Math.max(1, bounds.width), maxH / Math.max(1, bounds.height));
     const cxLocal = (bounds.minX + bounds.maxX) * 0.5;
-    const bx = PREV_W * 0.5 - cxLocal * scale;
-    const by = PREV_H - padBot - bounds.maxY * scale + 6;
+    const bx = (isPlant ? 93 : 96) - cxLocal * scale;
+    const by = floor - bounds.maxY * scale;
 
     rInst.container.scale.set(scale);
     rInst.container.position.set(bx, by);
@@ -559,6 +513,8 @@ export class Almanac {
     const clipBar = this.uiRoot.querySelector('#alm-clip-bar')!;
     const titleEl = this.uiRoot.querySelector('#alm-card-title')!;
     const infoEl = this.uiRoot.querySelector('#alm-info-scroll')!;
+    infoEl.scrollTop = 0;
+    clipBar.replaceChildren();
 
     this.curRig?.destroy();
     this.curRig = null;
@@ -712,8 +668,8 @@ export class Almanac {
     const shown = clipNames.slice(0, 5);
     host.innerHTML = shown
       .map(
-        (cn) =>
-          `<button class="alm-clip-pill ${anim.baseClip?.name.toLowerCase() === cn ? 'active' : ''}" data-clip="${cn}">${cn}</button>`,
+        (cn, i) =>
+          `<button class="alm-clip-pill ${anim.baseClip?.name.toLowerCase() === cn ? 'active' : ''}" data-clip="${escHtml(cn)}" title="${escHtml(cn)}">${clipLabel(cn, i)}</button>`,
       )
       .join('');
 
@@ -723,7 +679,7 @@ export class Almanac {
         if (isPlant && cn !== 'idle' && anim.hasClip('idle')) {
           anim.playBase('idle', true);
           anim.playOverlay(cn, 1);
-        } else if (cn === 'die' || cn === 'death') {
+        } else if (/(^|_)(die|death)$/.test(cn)) {
           anim.playBase(cn, false, 0, true);
         } else {
           anim.clearOverlay();

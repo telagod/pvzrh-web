@@ -870,11 +870,11 @@ class AssetLoader {
         tasks.push({ key: `tex:${u}`, label: '正在加载图鉴展示台...', run: () => this.loadTexture(u) });
       }
     }
-    if (!this._domImgCache.has('assets/ui/almanac_index_bg.webp')) {
+    if (!this._domImgCache.has('assets/ui/almanac_plant_bg.webp')) {
       tasks.push({
-        key: 'dom:assets/ui/almanac_index_bg.webp',
+        key: 'dom:assets/ui/almanac_plant_bg.webp',
         label: '正在加载图鉴索引界面...',
-        run: () => this.preloadImage('assets/ui/almanac_index_bg.webp'),
+        run: () => this.preloadImage('assets/ui/almanac_plant_bg.webp'),
       });
     }
     await this.runBatchWithProgress(tasks, onProgress, 6);

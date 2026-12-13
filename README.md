@@ -75,6 +75,14 @@ await (await import('/scripts/bench-render.mjs')).run()
 
 [渲染测试](scripts/bench-render.mjs)固定摆放 35 株植物和 40 只僵尸，分别播放普通动画、叠加连续爆炸与粒子。每组预热 30 帧，再记录 135 帧的平均帧率、帧间隔及 CPU 提交时间的中位数和第 90 百分位数。请在相同设备、浏览器和分辨率下比较。测试结束自动回到主菜单。
 
+检查贴图时，在开发服务器打开目标界面，等资源加载完成后，在控制台执行以下命令。
+
+```js
+await (await import('/scripts/check-ui.mjs')).checkUI()
+```
+
+[界面检查](scripts/check-ui.mjs)列出画布实际像素和显示像素、缺图、纵横缩放差异超过 4% 的图片、放大超过 1.5 倍的素材和可能截断的文字。放大列表用于筛选需要目视复查的原图。分区缩放的边框只检查资源是否可用，还要在横屏、竖屏和桌面截图中确认边角接缝、画面裁切和控件位置。
+
 部分投手和融合植物的旧卡面有裁切。完整预览保存在 `public/assets/portraits/full/`，由[卡面脚本](scripts/render-portraits.mjs)用项目内的图集和待机动画渲染。开发时可以在主菜单的控制台运行 `await (await import('/scripts/render-portraits.mjs')).renderPlantPortraits([26, 1134])` 取得指定植物的透明 WebP 数据。省略参数会渲染清单中的所有卡面。
 
 推送到 `main` 会触发构建并发布到 GitHub Pages。[部署工作流](.github/workflows/deploy-pages.yml)

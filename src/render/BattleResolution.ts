@@ -11,7 +11,17 @@ export class BattleResolution {
   private upgradeBlocked = false;
   private lastUpgrade = false;
 
-  constructor(readonly maximum: number, public current = maximum) {}
+  constructor(public maximum: number, public current = maximum) {}
+
+  setMaximum(maximum: number): void {
+    if (maximum === this.maximum) return;
+    // Resizing should not undo a reduction made under sustained load.
+    const throttled = this.current < this.maximum;
+    this.current = throttled ? Math.min(this.current, maximum) : maximum;
+    this.maximum = maximum;
+    this.frames = this.elapsed = this.fastWindows = this.slowWindows = 0;
+    this.lastUpgrade = this.upgradeBlocked = false;
+  }
 
   sample(elapsedMs: number): boolean {
     if (this.maximum <= 1 || elapsedMs <= 0 || elapsedMs > 250) return false;

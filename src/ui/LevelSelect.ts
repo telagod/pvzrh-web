@@ -188,8 +188,10 @@ export class LevelSelect {
         ${c.locked ? 'disabled' : ''}
       >
         ${c.starHalo ? '<img class="star-halo" src="assets/ui/star_frame.webp" alt="" />' : ''}
-        <img class="win-ground" src="${groundUrl}" alt="" />
-        <img class="win-icon" src="${c.iconUrl}" alt="" />
+        ${c.iconUrl.startsWith('assets/ui/cat_')
+          ? `<img class="win-icon scene" src="${c.iconUrl}" alt="" />`
+          : `<img class="win-ground" src="${groundUrl}" alt="" />
+             <img class="win-icon" src="${c.iconUrl}" alt="" />`}
         <img class="win-frame" src="assets/ui/challenge_window.webp" data-base="assets/ui/challenge_window.webp" data-hl="assets/ui/challenge_window_hl.webp" alt="" />
         <span class="win-label${isMultiLine ? ' multiline' : ''}">${escHtml(trimmedLabel).replace(/\n/g, '<br/>')}</span>
         ${c.badgeText ? `<span class="win-badge">${escHtml(c.badgeText)}</span>` : ''}
@@ -526,7 +528,7 @@ export class LevelSelect {
 
     // AdvantureHelpMenu (难度介绍)
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">难度介绍</div>
 
         <div class="ls-star-help-scroll">
@@ -540,7 +542,6 @@ export class LevelSelect {
         </div>
 
         <button class="ls-unity-foot-btn" id="ls-sub-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
       </div>
@@ -639,16 +640,14 @@ export class LevelSelect {
         .join('');
 
       this.uiRoot.innerHTML = `
-        <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+        <div class="ls-backdrop ls-chal-mode">
           <div class="ls-chal-arch-title">挑战模式</div>
           ${cardsHtml}
 
           <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>返回菜单</span>
           </button>
           <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:898px;top:559px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>${formatDifficultyBadge(difficulty)}</span>
           </button>
         </div>
@@ -730,35 +729,30 @@ export class LevelSelect {
       .join('');
 
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">${grp.title}</div>
         ${this.challengeGroup === 'classic' ? classicProgress(profile.classicGoals, grp.levels.length) : ''}
         ${cardsHtml}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-ch-idx" style="left:176px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>回到索引</span>
         </button>
         ${
           totalPages > 1
             ? `
             <button class="ls-unity-foot-btn sm" id="ls-ch-prev" style="left:360px;top:559px" ${this.challengePage === 0 ? 'disabled' : ''}>
-              <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
               <span>上一页</span>
             </button>
             <div class="ls-exp-page-txt" style="left:466px;top:562px">${this.challengePage + 1}/${totalPages}</div>
             <button class="ls-unity-foot-btn sm" id="ls-ch-next" style="left:562px;top:559px" ${this.challengePage >= totalPages - 1 ? 'disabled' : ''}>
-              <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
               <span>下一页</span>
             </button>`
             : ''
         }
         <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:898px;top:559px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>${formatDifficultyBadge(difficulty)}</span>
         </button>
       </div>
@@ -859,8 +853,8 @@ export class LevelSelect {
 
       this.uiRoot.innerHTML = `
         <div class="ls-backdrop ls-explore-mode" style="background-image:url('assets/bg/Day_1400x600.webp')">
-          <img class="ls-exp-beam top" src="assets/ui/seed_chooser_btn.webp" alt="" />
-          <img class="ls-exp-beam bot" src="assets/ui/seed_chooser_btn.webp" alt="" />
+          <div class="ls-exp-beam top"></div>
+          <div class="ls-exp-beam bot"></div>
 
           <div class="ls-exp-title" style="left:315px;width:436px">
             配方探索 · ${uGroup.label} × ${lGroup.label} (${matched.length}关)
@@ -905,23 +899,18 @@ export class LevelSelect {
           }
 
           <button class="ls-unity-foot-btn" id="ls-back" style="left:22px;top:551px">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>返回菜单</span>
           </button>
           <button class="ls-unity-foot-btn" id="ls-exp-clear-pair" style="left:174px;top:551px">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>清除选择</span>
           </button>
           <button class="ls-unity-foot-btn" id="ls-exp-quick" style="left:326px;top:551px" title="随机进入一个还没有通过的配方探索关卡">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>快速开始</span>
           </button>
           <button class="ls-unity-foot-btn" id="ls-exp-mode-toggle" style="left:478px;top:551px">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>全部204关</span>
           </button>
           <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:904px;top:551px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>${formatDifficultyBadge(difficulty)}</span>
           </button>
         </div>
@@ -1059,8 +1048,8 @@ export class LevelSelect {
 
     this.uiRoot.innerHTML = `
       <div class="ls-backdrop ls-explore-mode" style="background-image:url('assets/bg/${terrain.bg}')">
-        <img class="ls-exp-beam top" src="assets/ui/seed_chooser_btn.webp" alt="" />
-        <img class="ls-exp-beam bot" src="assets/ui/seed_chooser_btn.webp" alt="" />
+        <div class="ls-exp-beam top"></div>
+        <div class="ls-exp-beam bot"></div>
 
         <button class="ls-exp-terrain-arrow prev" id="ls-exp-scene-prev" title="切换上一个地形">
           <img src="assets/ui/zen_next.webp" alt="上一地形" />
@@ -1078,27 +1067,22 @@ export class LevelSelect {
         <div id="ls-exp-grid">${cardsHtml}</div>
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:22px;top:551px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-exp-mode-toggle" style="left:172px;top:551px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>配对选关</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-exp-quick" style="left:322px;top:551px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>快速开始</span>
         </button>
 
         <input class="ls-exp-search" id="ls-exp-q" type="search" value="${escHtml(this.exploreQuery)}" placeholder="搜索名称或ID..." />
 
         <button class="ls-unity-foot-btn sm" id="ls-exp-prev" style="left:682px;top:551px" ${this.explorePage === 0 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>上一页</span>
         </button>
         <div class="ls-exp-page-txt">${this.explorePage + 1}/${totalPages}</div>
         <button class="ls-unity-foot-btn sm" id="ls-exp-next" style="left:904px;top:551px" ${this.explorePage >= totalPages - 1 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>下一页</span>
         </button>
       </div>
@@ -1197,25 +1181,21 @@ export class LevelSelect {
     });
 
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">生存模式</div>
         ${cards.join('')}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn sm" id="ls-sur-prev" style="left:360px;top:559px" ${this.survivalPage === 0 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>上一页</span>
         </button>
         <div class="ls-exp-page-txt" style="left:466px;top:562px">${this.survivalPage + 1}/${pages.length}</div>
         <button class="ls-unity-foot-btn sm" id="ls-sur-next" style="left:562px;top:559px" ${this.survivalPage >= pages.length - 1 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>下一页</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:898px;top:559px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>${formatDifficultyBadge(difficulty)}</span>
         </button>
       </div>
@@ -1251,11 +1231,10 @@ export class LevelSelect {
 
     if (!this.izLevels) {
       this.uiRoot.innerHTML = `
-        <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+        <div class="ls-backdrop ls-chal-mode">
           <div class="ls-chal-arch-title">解谜模式</div>
           <div class="ls-iz-loading">正在加载我是僵尸官方关卡库（92 关）...</div>
           <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-            <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
             <span>返回菜单</span>
           </button>
         </div>
@@ -1294,25 +1273,21 @@ export class LevelSelect {
       .join('');
 
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">解谜模式 · ${grp.label}</div>
         ${cardsHtml}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-iz-grp" style="left:176px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>切换关卡组</span>
         </button>
         <button class="ls-unity-foot-btn sm" id="ls-iz-prev" style="left:410px;top:559px" ${this.izPage === 0 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>上一页</span>
         </button>
         <div class="ls-exp-page-txt" style="left:516px;top:562px">${this.izPage + 1}/${totalPages}</div>
         <button class="ls-unity-foot-btn sm" id="ls-iz-next" style="left:612px;top:559px" ${this.izPage >= totalPages - 1 ? 'disabled' : ''}>
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>下一页</span>
         </button>
         <div class="ls-iz-cnt-pill">已通关 ${clearedIz.length}/92</div>
@@ -1378,16 +1353,14 @@ export class LevelSelect {
     ];
 
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">推荐关卡</div>
         ${cards.map((c) => this.renderWindowCard(c)).join('')}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:898px;top:559px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>${formatDifficultyBadge(difficulty)}</span>
         </button>
       </div>
@@ -1423,20 +1396,17 @@ export class LevelSelect {
     });
 
     this.uiRoot.innerHTML = `
-      <div class="ls-backdrop ls-chal-mode" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="ls-backdrop ls-chal-mode">
         <div class="ls-chal-arch-title">自由沙盒</div>
         ${cards.join('')}
 
         <button class="ls-unity-foot-btn" id="ls-back" style="left:21px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回菜单</span>
         </button>
         <button class="ls-unity-foot-btn" data-tab="challenge" style="left:176px;top:559px">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>返回挑战</span>
         </button>
         <button class="ls-unity-foot-btn" id="ls-diff-cycle" style="left:898px;top:559px" title="点击切换难度 (1-5) · ${formatDifficultyFull(difficulty)}">
-          <img src="assets/ui/seed_chooser_btn2.webp" data-base="assets/ui/seed_chooser_btn2.webp" data-hl="assets/ui/seed_chooser_btn2_glow.webp" alt="" />
           <span>${formatDifficultyBadge(difficulty)}</span>
         </button>
       </div>

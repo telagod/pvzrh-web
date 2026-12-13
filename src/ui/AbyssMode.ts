@@ -210,7 +210,7 @@ export class AbyssMode {
     }).join('');
 
     this.uiRoot.innerHTML = `
-      <div class="aby-screen" style="background-image:url('assets/ui/challenge_bg.webp')">
+      <div class="aby-screen">
         <div class="aby-topbar">
           <button class="pvz-stone-btn sm" id="aby-back">
             <img src="assets/ui/buttonsmall.webp" alt="" />

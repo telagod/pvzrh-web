@@ -130,7 +130,6 @@ export class SeedChooser {
       <div class="sc-shell">
         <div class="sc-top-bar">
           <div class="sc-bank-official">
-            <img class="sc-bank-bg" src="assets/ui/seed_bank.webp" alt="" />
             <div class="sc-sun-slot">
               <span>${config.infiniteSun ? '∞' : (currentSun ?? config.initialSun)}</span>
             </div>
@@ -157,7 +156,6 @@ export class SeedChooser {
 
         <div class="sc-main-row">
           <div class="sc-board-official">
-            <img class="sc-board-bg" src="assets/ui/seed_chooser_bg.webp" alt="" />
             <div class="sc-board-inner">
               <div class="sc-board-title">
                 ${stagePrefix}选择你的植物 (<span id="sc-count">${this.selected.length}</span>/${MAX_SLOTS})
